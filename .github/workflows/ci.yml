@@ -79,7 +79,7 @@ jobs:
 
   macos:
     name: clippy, tests on macOS (Metal)
-    runs-on: macos-14
+    runs-on: macos-15-xlarge
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
