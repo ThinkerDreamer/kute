@@ -1,0 +1,20 @@
+[package]
+name = "kute-macos-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Throwaway probe of the macOS audio APIs kute would use: process audio state and process taps"
+
+# Not part of kute's build.
+[workspace]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+hound = "3"
+libc = "0.2"
+objc2 = "0.6"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+objc2-foundation = "0.3"
+serde_json = "1"

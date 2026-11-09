@@ -93,3 +93,5 @@ jobs:
       # Metal comes in on macOS by itself; the default `vulkan` feature would need the SDK.
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo test --no-default-features
+      - name: Clippy for the macOS probe (contrib/macos-spike)
+        run: cargo clippy --manifest-path contrib/macos-spike/Cargo.toml -- -D warnings
