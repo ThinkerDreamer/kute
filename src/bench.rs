@@ -37,7 +37,7 @@ pub struct Options<'a> {
 
 pub fn run(opts: Options) -> Result<()> {
     let config = Config::load(opts.config_path)?;
-    let Some(backend) = gpu_backend() else {
+    let Some(backend) = gpu::backend() else {
         bail!("this kute is built without GPU support, so there is nothing to compare");
     };
     refuse_while_busy()?;
@@ -143,16 +143,6 @@ pub fn run(opts: Options) -> Result<()> {
         );
     }
     Ok(())
-}
-
-fn gpu_backend() -> Option<&'static str> {
-    if cfg!(feature = "cuda") {
-        Some("CUDA")
-    } else if cfg!(feature = "vulkan") {
-        Some("Vulkan")
-    } else {
-        None
-    }
 }
 
 /// A benchmark during a call or a transcription would slow both and time neither fairly.

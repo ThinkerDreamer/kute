@@ -204,10 +204,17 @@ pub struct NotifyConfig {
     pub open: Vec<String>,
 }
 
+/// `notify.open`'s default: the desktop's own way to open a file or folder.
+pub const DEFAULT_OPEN: &str = if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
+
 impl Default for NotifyConfig {
     fn default() -> Self {
         Self {
-            open: vec!["xdg-open".into()],
+            open: vec![DEFAULT_OPEN.into()],
         }
     }
 }
@@ -445,8 +452,8 @@ mod tests {
     }
 
     #[test]
-    fn notify_open_defaults_to_xdg_open() {
-        assert_eq!(Config::parse("").unwrap().notify.open, ["xdg-open"]);
+    fn notify_open_defaults_to_the_desktops_opener() {
+        assert_eq!(Config::parse("").unwrap().notify.open, [DEFAULT_OPEN]);
         let c = Config::parse("[notify]\nopen = [\"kate\"]\n").unwrap();
         assert_eq!(c.notify.open, ["kate"]);
     }

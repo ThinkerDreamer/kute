@@ -95,6 +95,7 @@ fn spawn_with(
         .expect("spawning the worker thread")
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Puts the calling thread at the lowest CPU and I/O priority: nice 19 and the idle I/O
 /// class. Threads it starts (the transcriber's) and programs it runs (a `command` backend
 /// or summarizer) inherit both. Failing only costs the setting, so it is just logged.
@@ -124,6 +125,22 @@ fn lower_priority() {
         eprintln!(
             "kute: could not lower the worker's I/O priority: {}",
             std::io::Error::last_os_error()
+        );
+    }
+}
+
+/// Puts the calling thread in the background QoS class: the lowest CPU priority, with its disk
+/// I/O throttled. Threads it starts inherit it; programs it runs don't. Failing only costs the
+/// setting, so it is just logged.
+#[cfg(target_os = "macos")]
+fn lower_priority() {
+    // SAFETY: sets the calling thread's own QoS class; no other preconditions.
+    let rc =
+        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) };
+    if rc != 0 {
+        eprintln!(
+            "kute: could not lower the worker's priority: {}",
+            std::io::Error::from_raw_os_error(rc)
         );
     }
 }
@@ -303,6 +320,7 @@ mod tests {
     }
 
     /// The nice value and I/O priority class of the calling thread.
+    #[cfg(not(target_os = "macos"))]
     fn priority() -> (i32, i64) {
         // SAFETY: as in `lower_priority`.
         unsafe {
@@ -313,6 +331,17 @@ mod tests {
         }
     }
 
+    /// The calling thread's QoS class.
+    #[cfg(target_os = "macos")]
+    fn priority() -> u32 {
+        let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+        let mut relative = 0;
+        // SAFETY: reads the calling thread's own QoS class into valid out pointers.
+        unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative) };
+        class as u32
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn low_priority_lowers_only_the_worker() {
         fn run(
@@ -344,5 +373,39 @@ mod tests {
         assert_eq!(ran(true), "19 3");
         assert_ne!(ran(false), "19 3");
         assert_eq!(priority().0, nice, "the caller's priority is unchanged");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn low_priority_lowers_only_the_worker() {
+        fn run(
+            _: &Store,
+            _: &Config,
+            _: &mut Option<Box<dyn AsrProvider>>,
+            _: &Job,
+        ) -> Result<Outcome> {
+            let background = priority() == libc::qos_class_t::QOS_CLASS_BACKGROUND as u32;
+            Ok(Outcome {
+                message: background.to_string(),
+                ..Outcome::default()
+            })
+        }
+        let ran = |low_priority| {
+            let (_tmp, store) = store();
+            let mut config = Config::default();
+            config.processing.low_priority = low_priority;
+            let (tx, rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel();
+            let handle = spawn_with(store, config, rx, done_tx, run);
+            tx.send(WorkerMsg::Run(Job::Reindex)).unwrap();
+            let message = done_rx.recv().unwrap().result.unwrap().message;
+            drop(tx);
+            handle.join().unwrap();
+            message
+        };
+        let before = priority();
+        assert_eq!(ran(true), "true");
+        assert_eq!(ran(false), "false");
+        assert_eq!(priority(), before, "the caller's priority is unchanged");
     }
 }

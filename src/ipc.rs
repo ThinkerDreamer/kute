@@ -88,11 +88,39 @@ pub struct Incoming {
 /// How the daemon's reply to a request it can't parse begins.
 pub const BAD_REQUEST: &str = "bad request:";
 
+#[cfg(not(target_os = "macos"))]
 pub fn socket_path() -> Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|d| !d.is_empty())
         .context("XDG_RUNTIME_DIR is not set; is this a desktop session?")?;
     Ok(PathBuf::from(dir).join("kute.sock"))
+}
+
+/// macOS has no `XDG_RUNTIME_DIR` of its own, but one that is set (by the tests, or by hand)
+/// still wins. Otherwise the per-user temporary folder, which `$TMPDIR` names: it is private
+/// to the user and the same for a shell and for a launchd agent.
+#[cfg(target_os = "macos")]
+pub fn socket_path() -> Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(dir).join("kute.sock"));
+    }
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: the buffer is valid for `buf.len()` bytes.
+    let n = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    anyhow::ensure!(
+        n > 0 && n <= buf.len(),
+        "can't find the per-user temporary folder: {}",
+        std::io::Error::last_os_error()
+    );
+    buf.truncate(n - 1);
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)).join("kute.sock"))
 }
 
 /// Binds the socket and accepts connections on a background thread. A leftover socket file

@@ -76,3 +76,20 @@ jobs:
       - name: Install Vulkan headers and shader compiler
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan-dev glslc
       - run: cargo build --all-targets
+
+  macos:
+    name: clippy, tests on macOS (Metal)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-macos
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+      # Metal comes in on macOS by itself; the default `vulkan` feature would need the SDK.
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - run: cargo test --no-default-features

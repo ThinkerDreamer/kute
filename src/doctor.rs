@@ -8,14 +8,14 @@ use crate::gpu;
 use crate::ipc::{self, Request, Response};
 use crate::models;
 use crate::program::{find, is_executable};
-use crate::pw::{self, Snapshot};
+use crate::pw::Snapshot;
 use crate::service;
 use crate::summarize::{anthropic, openai};
 use anyhow::Result;
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,7 +112,7 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
         .notify
         .open
         .first()
-        .map_or("xdg-open", String::as_str);
+        .map_or(crate::config::DEFAULT_OPEN, String::as_str);
     checks.extend(programs(&shell_path, service_path.as_deref(), opener));
     flush(&mut checks);
     checks.push(pipewire(&config));
@@ -233,9 +233,12 @@ fn command_found(program: &str, shell_path: &OsStr, service_path: Option<&str>) 
     }
 }
 
-/// What each program is for, and whether kute can work without it.
+/// What each program is for, and whether kute can work without it. `OPENER` stands for
+/// `notify.open`'s program.
 const PROGRAMS: &[(&str, &str, Level)] = &[
+    #[cfg(not(target_os = "macos"))]
     ("pw-dump", "watches PipeWire for calls", Level::Fail),
+    #[cfg(not(target_os = "macos"))]
     ("pw-record", "records the two tracks", Level::Fail),
     (
         "ffmpeg",
@@ -243,17 +246,17 @@ const PROGRAMS: &[(&str, &str, Level)] = &[
         Level::Fail,
     ),
     ("ffprobe", "reads the length of imports", Level::Fail),
-    ("xdg-open", "opens summaries and folders", Level::Warn),
+    (OPENER, "opens summaries and folders", Level::Warn),
 ];
+const OPENER: &str = "notify.open";
 
 /// Each program on the shell's `PATH` and, when the service is installed, on its `PATH`:
-/// the daemon runs with the second. `opener` is `notify.open`'s program, checked in place of
-/// `xdg-open`.
+/// the daemon runs with the second. `opener` is `notify.open`'s program.
 pub fn programs(shell_path: &OsStr, service_path: Option<&str>, opener: &str) -> Vec<Check> {
     PROGRAMS
         .iter()
         .map(|&(name, purpose, missing)| {
-            let name = if name == "xdg-open" { opener } else { name };
+            let name = if name == OPENER { opener } else { name };
             if Path::new(name).components().count() > 1 {
                 return if command_found(name, shell_path, service_path) {
                     Check::ok(name, format!("notify.open ({purpose})"))
@@ -289,11 +292,22 @@ pub fn programs(shell_path: &OsStr, service_path: Option<&str>, opener: &str) ->
         .collect()
 }
 
+/// There is no PipeWire on macOS, and no other way to see calls there yet.
+#[cfg(target_os = "macos")]
+fn pipewire(_config: &Config) -> Check {
+    Check::warn(
+        "recording",
+        "not supported on macOS yet: kute can't detect or record calls here, but import, \
+         transcription, summaries and search work",
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
 fn pipewire(config: &Config) -> Check {
     let output = Command::new("pw-dump")
         .arg("--no-colors")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .output();
     let output = match output {
         Ok(o) if o.status.success() => o,
@@ -306,7 +320,7 @@ fn pipewire(config: &Config) -> Check {
         Err(e) => return Check::fail("PipeWire", format!("cannot run pw-dump: {e}")),
     };
     let mut snapshot = None;
-    if let Err(e) = pw::read_updates(output.stdout.as_slice(), |s| snapshot = Some(s)) {
+    if let Err(e) = crate::pw::read_updates(output.stdout.as_slice(), |s| snapshot = Some(s)) {
         return Check::fail("PipeWire", format!("cannot read pw-dump's output: {e:#}"));
     }
     pipewire_check(&snapshot.unwrap_or_default(), config.capture.mic.as_deref())
@@ -366,11 +380,7 @@ fn gpu(config: &Config) -> Check {
              doesn't apply",
         );
     }
-    let backend = if cfg!(feature = "cuda") {
-        "CUDA"
-    } else if cfg!(feature = "vulkan") {
-        "Vulkan"
-    } else {
+    let Some(backend) = gpu::backend() else {
         return Check::warn(
             "GPU",
             "built without GPU support; transcription runs on the CPU (slow for large models)",
@@ -386,10 +396,10 @@ fn gpu(config: &Config) -> Check {
     if let Some(note) = gpu::integrated_note(config.transcribe.gpu, device.as_ref()) {
         return Check::ok("GPU", format!("{backend}, but {note}"));
     }
-    let found = if cfg!(feature = "cuda") {
-        Path::new("/dev/nvidiactl").exists()
-    } else {
-        !vulkan_drivers().is_empty()
+    let found = match backend {
+        "CUDA" => Path::new("/dev/nvidiactl").exists(),
+        "Vulkan" => !vulkan_drivers().is_empty(),
+        _ => true,
     };
     if let Some(device) = device {
         Check::ok("GPU", format!("{backend} on {}", device.name))
@@ -626,10 +636,20 @@ fn daemon(unit_installed: bool) -> Vec<Check> {
         Some(_) => Check::warn("daemon", "answers, but not with its status"),
         None => Check::warn(
             "daemon",
-            "not running, so nothing is recorded; `kute service install` starts it at login",
+            if cfg!(target_os = "macos") {
+                "not running, so jobs run in the foreground; `kute daemon` starts it"
+            } else {
+                "not running, so nothing is recorded; `kute service install` starts it at login"
+            },
         ),
     });
-    if unit_installed {
+    if cfg!(target_os = "macos") {
+        checks.push(Check::warn(
+            "service",
+            "starting the daemon at login isn't supported on macOS yet; run `kute daemon` in a \
+             terminal",
+        ));
+    } else if unit_installed {
         let active = Command::new("systemctl")
             .args(["--user", "--quiet", "is-active", service::UNIT])
             .status()
@@ -654,6 +674,15 @@ fn daemon(unit_installed: bool) -> Vec<Check> {
     checks
 }
 
+#[cfg(target_os = "macos")]
+fn notifications() -> Check {
+    Check::ok(
+        "notifications",
+        "shown through osascript, without buttons (macOS); they appear as Script Editor's",
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
 fn notifications() -> Check {
     match notify_rust::get_server_information() {
         Ok(info) => Check::ok("notifications", format!("{} {}", info.name, info.version)),
@@ -664,7 +693,13 @@ fn notifications() -> Check {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn tray() -> Check {
+    Check::warn("tray", "no menu bar icon on macOS yet")
+}
+
 /// Whether a tray host is there to show kute's icon.
+#[cfg(not(target_os = "macos"))]
 fn tray() -> Check {
     let output = Command::new("busctl")
         .args([
@@ -677,7 +712,7 @@ fn tray() -> Check {
             "s",
             "org.kde.StatusNotifierWatcher",
         ])
-        .stderr(Stdio::null())
+        .stderr(std::process::Stdio::null())
         .output();
     match output {
         Ok(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true") => {
@@ -723,6 +758,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn programs_missing_from_the_service_path_are_reported() {
         let shell = tempfile::tempdir().unwrap();
@@ -744,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn the_configured_opener_is_checked_instead_of_xdg_open() {
+    fn the_configured_opener_is_checked() {
         let shell = tempfile::tempdir().unwrap();
         executable(shell.path(), "kate");
         let checks = programs(shell.path().as_os_str(), None, "kate");

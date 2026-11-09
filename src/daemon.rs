@@ -672,9 +672,14 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     worker::spawn(store.clone(), config.clone(), work_rx, done_tx);
     forward(done_rx, &events_tx, Event::Worker);
 
-    let (pw_tx, pw_rx) = mpsc::channel();
-    pw::spawn(pw_tx);
-    forward(pw_rx, &events_tx, Event::Monitor);
+    if cfg!(target_os = "macos") {
+        // No PipeWire there, so the daemon only runs jobs (imports, retranscriptions).
+        eprintln!("kute: calls can't be detected or recorded on macOS yet");
+    } else {
+        let (pw_tx, pw_rx) = mpsc::channel();
+        pw::spawn(pw_tx);
+        forward(pw_rx, &events_tx, Event::Monitor);
+    }
 
     let tick = events_tx.clone();
     thread::spawn(move || {
@@ -685,7 +690,10 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     let (click_tx, click_rx) = mpsc::channel();
     forward(click_rx, &events_tx, Event::Click);
 
-    let tray = if config.tray.enabled {
+    let tray = if config.tray.enabled && cfg!(target_os = "macos") {
+        eprintln!("kute: no tray icon: there is no menu bar icon on macOS yet");
+        None
+    } else if config.tray.enabled {
         let (tray_tx, tray_rx) = mpsc::channel();
         forward(tray_rx, &events_tx, Event::Tray);
         Tray::spawn(tray_tx, store.clone(), config.notify.open.clone())

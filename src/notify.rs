@@ -5,10 +5,13 @@ use crate::config::NotifyConfig;
 use crate::jobs::Problems;
 use crate::render;
 use crate::store::{Meta, Session, Stage, Step, Store};
-use std::collections::HashMap;
 use std::process::Command;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "macos"))]
+use {
+    std::collections::HashMap,
+    std::sync::{Arc, Mutex},
+};
 
 /// The key of the "Recording" note, withdrawn when the recording ends.
 pub const RECORDING: &str = "recording";
@@ -235,12 +238,14 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Real desktop notifications through the freedesktop notification service. Opening a
 /// summary or a folder runs `notify.open` on it; Stop and Discard go to the daemon.
 pub struct Desktop {
     inner: Arc<Inner>,
 }
 
+#[cfg(not(target_os = "macos"))]
 struct Inner {
     open: Vec<String>,
     store: Store,
@@ -250,12 +255,14 @@ struct Inner {
     next_token: std::sync::atomic::AtomicU64,
 }
 
+#[cfg(not(target_os = "macos"))]
 /// A keyed note: `token` tells it from a later note with the same key.
 struct Slot {
     token: u64,
     state: SlotState,
 }
 
+#[cfg(not(target_os = "macos"))]
 enum SlotState {
     /// Being shown; no notification ID yet.
     Pending,
@@ -264,6 +271,7 @@ enum SlotState {
     Withdrawn,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Desktop {
     pub fn new(config: &NotifyConfig, store: Store, clicks: Sender<Click>) -> Desktop {
         Desktop {
@@ -278,6 +286,7 @@ impl Desktop {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Notifier for Desktop {
     fn notify(&self, note: Note) {
         let inner = self.inner.clone();
@@ -393,6 +402,57 @@ impl Notifier for Desktop {
     }
 }
 
+/// Notifications through `osascript`, until kute has an app bundle of its own: they show as
+/// Script Editor's, have no buttons, do nothing when clicked, and can't be withdrawn.
+#[cfg(target_os = "macos")]
+pub struct Desktop;
+
+#[cfg(target_os = "macos")]
+impl Desktop {
+    pub fn new(_config: &NotifyConfig, _store: Store, _clicks: Sender<Click>) -> Desktop {
+        Desktop
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Notifier for Desktop {
+    fn notify(&self, note: Note) {
+        std::thread::spawn(move || {
+            let status = Command::new("osascript")
+                .args([
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv)",
+                    "-e",
+                    "end run",
+                ])
+                .arg(&note.title)
+                .arg(unescape(&note.body))
+                .stdout(std::process::Stdio::null())
+                .status();
+            match status {
+                Ok(status) if !status.success() => {
+                    eprintln!("kute: could not show a notification: osascript failed ({status})")
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("kute: could not show a notification: {e}"),
+            }
+        });
+    }
+
+    fn withdraw(&self, _key: &str) {}
+}
+
+/// Undoes `escape`: macOS shows bodies as plain text.
+#[cfg(any(target_os = "macos", test))]
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+#[cfg(not(target_os = "macos"))]
 impl Inner {
     /// Drops the slot for `key` if it is still the note with `token`.
     fn forget(&self, key: &str, token: u64) {
@@ -448,6 +508,7 @@ pub fn open_with(open: &[String], path: &std::path::Path) {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 /// The session a note was shown for, whose folder may have been renamed since: by folder
 /// name or prefix first, then by the ID in each `meta.toml`.
 fn find_session(store: &Store, id: &str) -> anyhow::Result<Session> {
@@ -501,6 +562,12 @@ fn parse_graphical_env(text: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unescape_undoes_escape() {
+        let text = "a <b> & c &amp; d";
+        assert_eq!(unescape(&escape(text)), text);
+    }
     use crate::store::{Conversation, Store, Trigger, TriggerKind};
 
     fn session_with(conversations: &[(u32, u64, u64, &str)]) -> (tempfile::TempDir, Session, Meta) {

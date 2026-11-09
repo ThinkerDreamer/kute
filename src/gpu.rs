@@ -3,7 +3,9 @@
 //!
 //! An integrated GPU shares the CPU's memory and power budget, and on a desktop CPU it is often
 //! slower than the CPU itself. So with the setting left unset, kute uses the GPU only when it
-//! is a discrete one; `kute doctor --bench` measures and can set it either way.
+//! is a discrete one; `kute doctor --bench` measures and can set it either way. Apple's GPUs
+//! share memory with the CPU too, but ggml's Metal backend reports them as plain GPUs, and they
+//! are far faster than the CPU at this, so on a Mac an unset setting uses the GPU.
 
 use std::ffi::CStr;
 use whisper_rs::whisper_rs_sys as sys;
@@ -19,6 +21,19 @@ pub struct Device {
     /// What the backend calls it, such as "AMD Radeon RX 7800 XT (RADV NAVI32)".
     pub name: String,
     pub kind: Kind,
+}
+
+/// The GPU backend this build of whisper.cpp has: Metal on macOS, else the enabled feature's.
+pub fn backend() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("Metal")
+    } else if cfg!(feature = "cuda") {
+        Some("CUDA")
+    } else if cfg!(feature = "vulkan") {
+        Some("Vulkan")
+    } else {
+        None
+    }
 }
 
 /// The device whisper.cpp picks when told to use the GPU: the first GPU, discrete or
@@ -104,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_cpu_only_build_finds_no_gpu() {
-        if cfg!(not(any(feature = "vulkan", feature = "cuda"))) {
+        if backend().is_none() {
             assert_eq!(device(), None);
         }
     }
