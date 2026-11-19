@@ -1,5 +1,5 @@
 //! `kute service install` and `kute service uninstall`: the systemd user unit that runs
-//! `kute daemon` at login.
+//! `kute daemon` at login. On macOS they write a launchd agent instead (`launchd`).
 
 use crate::detect::Phase;
 use crate::ipc::{self, Request, Response, Status};
@@ -205,19 +205,13 @@ pub fn plan_restart(active: bool, changed: bool, status: Option<&Status>) -> Res
     }
 }
 
-/// The unit is systemd's; macOS's launchd needs an agent of its own, which kute can't write yet.
-fn unsupported() -> Result<()> {
-    if cfg!(target_os = "macos") {
-        bail!("`kute service` isn't supported on macOS yet; run `kute daemon` in a terminal");
-    }
-    Ok(())
-}
-
 /// `kute service install`.
 pub fn install(force: bool, print: bool) -> Result<()> {
-    unsupported()?;
     let argv0 = std::env::args_os().next();
     let spec = UnitSpec::current(argv0.as_deref())?;
+    if cfg!(target_os = "macos") {
+        return crate::launchd::install(&spec, force, print);
+    }
     let unit = spec.render();
     if print {
         print!("{unit}");
@@ -277,7 +271,9 @@ pub fn install(force: bool, print: bool) -> Result<()> {
 /// `kute service uninstall`: stops and disables the service and removes the unit kute wrote.
 /// A unit written by hand is only disabled.
 pub fn uninstall() -> Result<()> {
-    unsupported()?;
+    if cfg!(target_os = "macos") {
+        return crate::launchd::uninstall();
+    }
     let path = unit_path()?;
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,

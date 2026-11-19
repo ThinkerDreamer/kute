@@ -655,6 +655,8 @@ fn app_label(app: &App) -> Option<String> {
 
 /// The daemon itself: wires PipeWire, the socket, the worker and the clock into `Daemon`.
 pub fn run(store: Store, config: Config) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    load_env_file();
     let socket = ipc::socket_path()?;
     let (events_tx, events) = mpsc::channel();
     let (ipc_tx, ipc_rx) = mpsc::channel();
@@ -727,6 +729,24 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     }
     let _ = daemon.worker.send(WorkerMsg::Shutdown);
     Ok(())
+}
+
+/// The summarizer's API keys from kute's env file, which systemd loads for the daemon on
+/// Linux and launchd can't. Variables already set win.
+#[cfg(target_os = "macos")]
+fn load_env_file() {
+    let Some(path) = dirs::config_dir().map(|d| d.join("kute").join("env")) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    for (key, value) in crate::launchd::parse_env_file(&text) {
+        if std::env::var_os(&key).is_none() {
+            // SAFETY: the daemon has started no threads yet.
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
 }
 
 /// Where the two tracks come from: Core Audio on macOS, `pw-record` elsewhere.

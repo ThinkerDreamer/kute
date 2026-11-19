@@ -645,19 +645,19 @@ fn daemon(unit_installed: bool) -> Vec<Check> {
         Some(_) => Check::warn("daemon", "answers, but not with its status"),
         None => Check::warn(
             "daemon",
-            if cfg!(target_os = "macos") {
-                "not running, so jobs run in the foreground; `kute daemon` starts it"
-            } else {
-                "not running, so nothing is recorded; `kute service install` starts it at login"
-            },
+            "not running, so nothing is recorded; `kute service install` starts it at login",
         ),
     });
     if cfg!(target_os = "macos") {
-        checks.push(Check::warn(
-            "service",
-            "starting the daemon at login isn't supported on macOS yet; run `kute daemon` in a \
-             terminal",
-        ));
+        let installed = crate::launchd::agent_path().is_ok_and(|p| p.exists());
+        checks.push(if installed {
+            Check::ok("service", "the launchd agent is installed")
+        } else {
+            Check::warn(
+                "service",
+                "not installed; `kute service install` runs the daemon at login",
+            )
+        });
     } else if unit_installed {
         let active = Command::new("systemctl")
             .args(["--user", "--quiet", "is-active", service::UNIT])
