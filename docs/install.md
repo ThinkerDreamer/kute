@@ -3,6 +3,8 @@
 kute runs on Linux desktops with PipeWire. It is one binary, `kute`, plus two model files you
 download once with `kute model download` before the first transcription (see [Models](#models)).
 
+On a Mac, see [macos.md](macos.md): support there is experimental.
+
 ## Requirements
 
 - Linux with PipeWire. The daemon uses `pw-dump` and `pw-record`, which most distributions ship
