@@ -116,6 +116,12 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
     checks.extend(programs(&shell_path, service_path.as_deref(), opener));
     flush(&mut checks);
     checks.push(pipewire(&config));
+    #[cfg(target_os = "macos")]
+    checks.push(Check::ok(
+        "permissions",
+        "macOS asks for Microphone and System Audio Recording the first time kute records; \
+         allow both, or the tracks come out silent",
+    ));
     flush(&mut checks);
     checks.push(gpu(&config));
     checks.extend(model_checks(&config, &shell_path, service_path.as_deref()));
@@ -292,14 +298,13 @@ pub fn programs(shell_path: &OsStr, service_path: Option<&str>, opener: &str) ->
         .collect()
 }
 
-/// There is no PipeWire on macOS, and no other way to see calls there yet.
+/// On macOS, the same check through Core Audio.
 #[cfg(target_os = "macos")]
-fn pipewire(_config: &Config) -> Check {
-    Check::warn(
-        "recording",
-        "not supported on macOS yet: kute can't detect or record calls here, but import, \
-         transcription, summaries and search work",
-    )
+fn pipewire(config: &Config) -> Check {
+    match crate::coreaudio::snapshot() {
+        Ok(snap) => pipewire_check(&snap, config.capture.mic.as_deref()),
+        Err(e) => Check::fail(AUDIO, format!("can't list audio devices: {e:#}")),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -326,6 +331,13 @@ fn pipewire(config: &Config) -> Check {
     pipewire_check(&snapshot.unwrap_or_default(), config.capture.mic.as_deref())
 }
 
+/// What the audio system is called in checks.
+const AUDIO: &str = if cfg!(target_os = "macos") {
+    "Core Audio"
+} else {
+    "PipeWire"
+};
+
 /// What a graph snapshot says about recording: a microphone to record, an output to
 /// record from, and `capture.mic` finding its device.
 pub fn pipewire_check(snap: &Snapshot, mic: Option<&str>) -> Check {
@@ -338,26 +350,26 @@ pub fn pipewire_check(snap: &Snapshot, mic: Option<&str>) -> Check {
     };
     if snap.default_sink.is_none() {
         return Check::fail(
-            "PipeWire",
+            AUDIO,
             "no default output; the others' side can't be recorded",
         );
     }
     // A matching capture.mic is recorded whatever the default is.
     if let Some((mic, found)) = mic.and_then(|m| Some((m, snap.find_source(m)?))) {
         return Check::ok(
-            "PipeWire",
+            AUDIO,
             format!("capture.mic {mic:?} is {}", describe(&found)),
         );
     }
     let Some(source) = &snap.default_source else {
         return Check::fail(
-            "PipeWire",
+            AUDIO,
             "no default microphone; pick one in the sound settings",
         );
     };
     if let Some(mic) = mic {
         return Check::warn(
-            "PipeWire",
+            AUDIO,
             format!(
                 "capture.mic {mic:?} matches no microphone, so the default ({}) is used; \
                  plugged in?",
@@ -365,10 +377,7 @@ pub fn pipewire_check(snap: &Snapshot, mic: Option<&str>) -> Check {
             ),
         );
     }
-    Check::ok(
-        "PipeWire",
-        format!("default microphone: {}", describe(source)),
-    )
+    Check::ok(AUDIO, format!("default microphone: {}", describe(source)))
 }
 
 /// The compiled-in Whisper backend, and whether the system has what it needs.

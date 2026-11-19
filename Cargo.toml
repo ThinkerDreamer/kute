@@ -59,6 +59,13 @@ notify-rust = "4"
 # `vulkan` feature needs the Vulkan SDK there.
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["raw-api", "metal"] }
+# Core Audio: which processes use audio, and capture through process taps.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+objc2-foundation = "0.3"
 
 [dev-dependencies]
 mockito = "1"

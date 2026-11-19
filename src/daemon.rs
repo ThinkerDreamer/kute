@@ -4,7 +4,7 @@
 //! PipeWire monitor, the control socket, the worker and a 500 ms tick, with the time
 //! since the daemon started; tests feed it directly with a fake clock.
 
-use crate::capture::{CaptureSource, PwRecord};
+use crate::capture::CaptureSource;
 use crate::config::Config;
 use crate::detect::{Action, DetectError, Detector, Phase};
 use crate::ipc::{self, Incoming, Request, Response, Status};
@@ -13,7 +13,7 @@ use crate::live::{self, LiveSession, StartRequest};
 use crate::models;
 use crate::notify::{self, Click, Desktop, Notifier, Silent};
 use crate::pipeline;
-use crate::pw::{self, App, MonitorEvent, Snapshot};
+use crate::pw::{App, MonitorEvent, Snapshot};
 use crate::recorder::VadFactory;
 use crate::store::Store;
 use crate::transcribe::SpeechDetector;
@@ -672,14 +672,12 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     worker::spawn(store.clone(), config.clone(), work_rx, done_tx);
     forward(done_rx, &events_tx, Event::Worker);
 
-    if cfg!(target_os = "macos") {
-        // No PipeWire there, so the daemon only runs jobs (imports, retranscriptions).
-        eprintln!("kute: calls can't be detected or recorded on macOS yet");
-    } else {
-        let (pw_tx, pw_rx) = mpsc::channel();
-        pw::spawn(pw_tx);
-        forward(pw_rx, &events_tx, Event::Monitor);
-    }
+    let (monitor_tx, monitor_rx) = mpsc::channel();
+    #[cfg(target_os = "macos")]
+    crate::coreaudio::spawn(monitor_tx);
+    #[cfg(not(target_os = "macos"))]
+    crate::pw::spawn(monitor_tx);
+    forward(monitor_rx, &events_tx, Event::Monitor);
 
     let tick = events_tx.clone();
     thread::spawn(move || {
@@ -707,7 +705,7 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     let vad = vad_factory(&store);
     let desktop = Box::new(Desktop::new(&config.notify, store.clone(), click_tx));
     let mut daemon =
-        Daemon::new(store, config, Box::new(PwRecord), vad, work_tx).with_notifier(desktop);
+        Daemon::new(store, config, capture_source(), vad, work_tx).with_notifier(desktop);
     for job in startup {
         daemon.enqueue(job)?;
     }
@@ -729,6 +727,14 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     }
     let _ = daemon.worker.send(WorkerMsg::Shutdown);
     Ok(())
+}
+
+/// Where the two tracks come from: Core Audio on macOS, `pw-record` elsewhere.
+fn capture_source() -> Box<dyn CaptureSource> {
+    #[cfg(target_os = "macos")]
+    return Box::new(crate::coreaudio::capture::CoreAudio);
+    #[cfg(not(target_os = "macos"))]
+    return Box::new(crate::capture::PwRecord);
 }
 
 /// Moves everything from `rx` into the event channel, on its own thread.
