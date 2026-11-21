@@ -12,12 +12,13 @@ leaves your machine.
 
 With the default config, nothing but the model downloads:
 
-- **`kute model download`** fetches the Whisper and Silero VAD models from Hugging Face
+- **`kute model download`** fetches the Whisper, Silero VAD and search models from Hugging Face
   (`huggingface.co`). That's a plain file download; no audio or text is sent.
 - **Transcription** runs locally with whisper.cpp. Audio is never uploaded. With
   `transcribe.backend = "command"`, the speech chunks go to the helper program you configured;
   the [Qwen3-ASR helper](../contrib/qwen3-asr/README.md) runs locally too, but downloads its
   models from Hugging Face the first time.
+- **Search** runs locally, semantic search included: its model runs on your CPU.
 - **Summaries** are off by default. When you turn them on, the transcript of each conversation
   (text, not audio) goes to the backend you chose:
   - `command`: whatever that program does with it. A local model (e.g. `ollama run`) keeps it on
@@ -45,7 +46,9 @@ sessions/<start time>/
   transcript.md      the transcript
   summary.md         the summaries, if any
   summaries/NN.md    one summary per conversation, combined into summary.md
-index.sqlite         the search index, rebuilt from the session folders
+index.sqlite         the search index, rebuilt from the session folders: the transcript,
+                     summary and notes text, and the vectors semantic search compares
+                     (computed on your machine)
 models/              downloaded models
 trash/               deleted sessions on their way out; normally empty
 ```
@@ -59,7 +62,8 @@ While a call is being recorded and processed, the audio is kept as WAV and compr
 ## Deleting recordings
 
 - During a call, `kute discard` stops recording and deletes the session.
-- Afterwards, `kute delete <id>` deletes the session's folder and its search entries. It asks
+- Afterwards, `kute delete <id>` deletes the session's folder and its search entries, its
+  semantic search vectors included. It asks
   first; `--yes` skips the question.
 - A deleted session's folder first moves to `trash/`, then is removed. If a file there can't
   be removed, kute says so and tries again the next time it runs.

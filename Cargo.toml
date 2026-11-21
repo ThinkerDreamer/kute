@@ -28,6 +28,10 @@ cuda = ["whisper-rs/cuda"]
 
 [dependencies]
 anyhow = "1"
+# Semantic search: a sentence encoder run on the CPU (pure Rust, no second ggml).
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
 clap = { version = "4", features = ["derive"] }
 dirs = "7"
 hound = "3"
@@ -42,6 +46,8 @@ sha2 = "0.10"
 tempfile = "3"
 toml = "1"
 toml_edit = "0.25"
+# No `onig` (C) or `esaxx` (C++): fancy-regex covers the pre-tokenizers our models use.
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 ureq = { version = "3", features = ["json"] }
 wait-timeout = "0.2"
 whisper-rs = { version = "0.16", features = ["raw-api"] }

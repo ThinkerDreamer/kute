@@ -23,6 +23,7 @@ pub mod program;
 pub mod pw;
 pub mod recorder;
 pub mod render;
+pub mod semantic;
 pub mod service;
 pub mod split;
 pub mod store;

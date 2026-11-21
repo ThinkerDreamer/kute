@@ -88,9 +88,11 @@ Manager config that has this flake as an input named `kute`, add
 ## Models
 
 ```bash
-kute model download          # large-v3-turbo (1.6 GB) and the Silero VAD model (1 MB)
+kute model download          # large-v3-turbo (1.6 GB), the Silero VAD model (1 MB) and the
+                             # search model (471 MB)
 kute model list              # what's available and what's installed
 kute model download small    # another Whisper model
+kute model download bge-m3   # a larger search model (set search.model to use it)
 ```
 
 Models are stored in the `models` folder of kute's data directory (`~/.local/share/kute/models`
@@ -103,6 +105,14 @@ one in the config with `transcribe.model`; a path to any ggml `.bin` file works 
 | `large-v3-turbo-q5_0` | 574 MB | Quantized turbo, for GPUs with less memory. |
 | `large-v3` | 3.1 GB | Larger and slower than turbo. |
 | `medium`, `small`, `base`, `tiny` | 1.5 GB to 78 MB | For CPU-only machines; accuracy drops with size. |
+
+Semantic search uses its own model, set with `search.model` (see
+[Configuration](configuration.md#search)):
+
+| Model | Size | Notes |
+|---|---|---|
+| `multilingual-e5-small` | 471 MB | The default. Fast on the CPU, good across languages. |
+| `bge-m3` | 2.3 GB | More accurate, especially for paraphrases and across languages. Indexing takes about 5 times as long and up to 3.3 GB of memory. |
 
 ## Running the daemon at login
 

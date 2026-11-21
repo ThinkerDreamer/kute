@@ -123,6 +123,10 @@ pub fn download(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf> {
     let dest = path_for(models_dir, info);
+    // Search models are several files in a folder of their own.
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
     if dest.is_file() && sha256_file(&dest)? == info.sha256 {
         progress(info.size, info.size);
         return Ok(dest);

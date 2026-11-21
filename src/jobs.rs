@@ -6,6 +6,7 @@ use crate::config::{Config, SummaryBackend};
 use crate::import::{self, ImportRequest};
 use crate::index::Index;
 use crate::pipeline::{self, AsrProvider, Pipeline, Report};
+use crate::semantic;
 use crate::store::{Conversation, LanguageChange, Meta, Session, Stage, Step, Store};
 use crate::summarize;
 use anyhow::{Context, Result, bail};
@@ -191,6 +192,20 @@ pub fn run(
     asr: &mut Option<Box<dyn AsrProvider>>,
     job: &Job,
 ) -> Result<Outcome> {
+    let outcome = run_job(store, config, asr, job)?;
+    // New or changed text gets its vectors now, so semantic search finds it right away.
+    if let Some(id) = &outcome.session {
+        semantic::embed_session(config, store, id);
+    }
+    Ok(outcome)
+}
+
+fn run_job(
+    store: &Store,
+    config: &Config,
+    asr: &mut Option<Box<dyn AsrProvider>>,
+    job: &Job,
+) -> Result<Outcome> {
     match job {
         Job::Process { id } => {
             let session = store.resolve(id)?;
@@ -311,8 +326,10 @@ pub fn run(
             Ok(outcome(Done::default(), &session))
         }
         Job::Notes { .. } => {
-            // Only the summarizer reads the notes, so there are no documents to rewrite.
+            // Only the summarizer and search read the notes, so there are no documents to
+            // rewrite.
             let (session, _) = save_details(job, store)?.expect("a detail edit");
+            pipeline::index_session(&pipeline::open_index(store)?, &session)?;
             Ok(outcome(Done::default(), &session))
         }
         Job::Language { id, .. } => {
@@ -340,9 +357,30 @@ pub fn run(
             ))
         }
         Job::Reindex => {
-            let n = pipeline::reindex_all(store, &Index::open(&store.index_path())?)?;
+            let index = Index::open(&store.index_path())?;
+            let n = pipeline::reindex_all(store, &index)?;
+            let mut message = format!("indexed {n} sessions");
+            // On a terminal one line that counts up; elsewhere (the journal) every 10%.
+            let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+            let mut shown = 0;
+            let embedded =
+                semantic::embed_pending(config, store, &index, None, &mut |done, total| {
+                    let tenth = done * 10 / total.max(1);
+                    if tty {
+                        eprint!("\rembedding for semantic search: {done}/{total}");
+                        if done == total {
+                            eprintln!();
+                        }
+                    } else if tenth > shown {
+                        shown = tenth;
+                        eprintln!("embedding for semantic search: {done}/{total}");
+                    }
+                })?;
+            if embedded > 0 {
+                message.push_str(&format!(", embedded {embedded} new chunks"));
+            }
             Ok(Outcome {
-                message: format!("indexed {n} sessions"),
+                message,
                 ..Outcome::default()
             })
         }

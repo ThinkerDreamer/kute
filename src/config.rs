@@ -14,6 +14,7 @@ pub struct Config {
     pub storage: StorageConfig,
     pub transcribe: TranscribeConfig,
     pub summary: SummaryConfig,
+    pub search: SearchConfig,
     pub detect: DetectConfig,
     pub capture: CaptureConfig,
     pub notify: NotifyConfig,
@@ -133,6 +134,22 @@ impl Default for SummaryConfig {
             base_url: None,
             model: None,
             api_key_env: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SearchConfig {
+    /// The sentence encoder for semantic search (`kute model list`), or `none` for keyword
+    /// search only.
+    pub model: String,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self {
+            model: crate::semantic::model::DEFAULT_MODEL.into(),
         }
     }
 }
@@ -257,6 +274,15 @@ impl Config {
         {
             bail!("transcribe.threads = {n} is more than {MAX_THREADS}");
         }
+        if config.search.model != "none"
+            && crate::semantic::model::find(&config.search.model).is_none()
+        {
+            bail!(
+                "unknown search.model {:?}; use one of {}",
+                config.search.model,
+                crate::semantic::model::known_names()
+            );
+        }
         if config.transcribe.backend == TranscribeBackend::Command
             && config.transcribe.command.is_empty()
         {
@@ -304,6 +330,18 @@ mod tests {
         assert_eq!(c.summary.min_words, 80);
         assert_eq!(c.summary.timeout, jiff::SignedDuration::from_secs(600));
         assert!(c.storage.dir.is_none());
+        assert_eq!(c.search.model, "multilingual-e5-small");
+    }
+
+    #[test]
+    fn search_model_must_be_known_or_none() {
+        assert!(Config::parse("[search]\nmodel = \"bge-m3\"").is_ok());
+        assert!(Config::parse("[search]\nmodel = \"none\"").is_ok());
+        let err = Config::parse("[search]\nmodel = \"e5\"").unwrap_err();
+        assert!(
+            format!("{err:#}").contains("multilingual-e5-small"),
+            "{err:#}"
+        );
     }
 
     #[test]

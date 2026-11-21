@@ -121,6 +121,9 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
     checks.extend(model_checks(&config, &shell_path, service_path.as_deref()));
     flush(&mut checks);
     checks.extend(summarizer(&config, &shell_path, service_path.as_deref()));
+    if let Ok(dir) = config.data_dir() {
+        checks.push(search_model(&dir.join("models"), &config.search.model));
+    }
     flush(&mut checks);
     checks.extend(daemon(unit.is_some()));
     checks.push(notifications());
@@ -476,6 +479,31 @@ pub fn model_checks_in(models_dir: &Path, model: &str) -> Vec<Check> {
         )
     };
     vec![whisper, vad]
+}
+
+/// Semantic search is optional: a missing model only warns, keyword search still works.
+pub fn search_model(models_dir: &Path, name: &str) -> Check {
+    let what = "semantic search";
+    match crate::semantic::model::find(name) {
+        None => Check::ok(what, "off (search.model = \"none\"); keyword search only"),
+        Some(m) if m.is_downloaded(models_dir) => Check::ok(
+            what,
+            format!(
+                "{} ({})",
+                m.name,
+                models::path_for(models_dir, &m.weights).display()
+            ),
+        ),
+        Some(m) => Check::warn(
+            what,
+            format!(
+                "{} is not downloaded ({} MB); keyword search only until you run `kute model download {}` and `kute reindex`",
+                m.name,
+                m.size() / 1_000_000,
+                m.name
+            ),
+        ),
+    }
 }
 
 fn summarizer(config: &Config, shell_path: &OsStr, service_path: Option<&str>) -> Vec<Check> {
@@ -845,6 +873,19 @@ mod tests {
         assert_eq!(checks[0].level, Level::Fail);
         assert!(checks[0].detail.contains("kute model download"));
         assert_eq!(checks[1].level, Level::Fail);
+    }
+
+    #[test]
+    fn a_missing_search_model_only_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let check = search_model(dir.path(), "multilingual-e5-small");
+        assert_eq!(check.level, Level::Warn);
+        assert!(
+            check
+                .detail
+                .contains("kute model download multilingual-e5-small")
+        );
+        assert_eq!(search_model(dir.path(), "none").level, Level::Ok);
     }
 
     #[test]

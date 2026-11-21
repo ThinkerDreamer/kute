@@ -167,6 +167,25 @@ backend = "anthropic"
 A daemon started by systemd doesn't inherit your shell's environment: see
 [Installing](install.md#running-the-daemon-at-login) for passing the key to it.
 
+## `[search]`
+
+`kute search` finds matches by their words and by their meaning, so a search for "budget"
+also finds "we can't spend more than that", or "бюджет" in a Russian call. The meaning comes
+from a small multilingual model that runs on the CPU, on your machine. Transcripts, summaries
+and notes are cut into chunks of about 120 words, and each chunk is embedded once, after it is
+transcribed or summarized.
+
+| Key | Default | |
+|---|---|---|
+| `model` | `"multilingual-e5-small"` | `multilingual-e5-small` (471 MB, 100 languages), `bge-m3` (2.3 GB, more accurate, slower to index), or `none` for keyword search only. |
+
+Download the model with `kute model download` (or `kute model download bge-m3`), then run
+`kute reindex` once to embed the sessions you already have. Until the model is there, search
+falls back to keywords and says so. Switching models also needs a `kute reindex`.
+
+`kute search --exact` gives the keyword matches only, line by line, as before;
+`kute search --semantic` only the matches by meaning.
+
 ## `[processing]`
 
 By default kute transcribes (and summarizes) each conversation as soon as it closes, even while
@@ -213,6 +232,9 @@ model = "large-v3-turbo-q5_0"
 backend = "openai"
 model = "qwen3:8b"
 language = "en"
+
+[search]
+model = "bge-m3"
 
 [notify]
 open = ["kate"]

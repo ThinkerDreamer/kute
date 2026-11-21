@@ -12,6 +12,7 @@ use crate::models;
 use crate::pipeline;
 use crate::pw::trace;
 use crate::render;
+use crate::semantic;
 use crate::service;
 use crate::store::{LanguageChange, Meta, Session, SessionState, SkipReason, Stage, Store, Track};
 use crate::time;
@@ -94,12 +95,18 @@ enum Command {
         #[arg(long)]
         summary: bool,
     },
-    /// Search all transcripts and summaries
+    /// Search all transcripts, summaries and notes, by words and by meaning
     Search {
         #[arg(required = true)]
         query: Vec<String>,
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        /// Only lines and summaries with these exact words (no semantic search)
+        #[arg(long, conflicts_with = "semantic")]
+        exact: bool,
+        /// Only by meaning, without the keyword matches
+        #[arg(long)]
+        semantic: bool,
     },
     /// Set a session's title
     Title {
@@ -177,7 +184,7 @@ enum Command {
     },
     /// Rebuild the search index from the session folders
     Reindex,
-    /// Manage Whisper and VAD models
+    /// Manage Whisper, VAD and search models
     Model {
         #[command(subcommand)]
         command: ModelCommand,
@@ -277,8 +284,8 @@ fn language_change(
 
 #[derive(Subcommand)]
 enum ModelCommand {
-    /// Download a Whisper model (default: the configured one, if the backend is whisper) and
-    /// the VAD model
+    /// Download a Whisper or search model by name, or with no name the configured Whisper
+    /// model (if the backend is whisper), the VAD model and the configured search model
     Download { name: Option<String> },
     /// List known models
     List,
@@ -383,7 +390,19 @@ pub fn run() -> Result<()> {
                 .with_context(|| format!("{} has no {what} yet", session.id))?;
             print!("{text}");
         }
-        Command::Search { query, limit } => search(&store, &config, &query.join(" "), limit)?,
+        Command::Search {
+            query,
+            limit,
+            exact,
+            semantic,
+        } => {
+            let mode = match (exact, semantic) {
+                (true, _) => SearchMode::Exact,
+                (_, true) => SearchMode::Semantic,
+                _ => SearchMode::Hybrid,
+            };
+            search(&store, &config, &query.join(" "), limit, mode)?
+        }
         Command::Title { id, title } => run_job(
             &store,
             &config,
@@ -519,20 +538,33 @@ pub fn run() -> Result<()> {
         Command::Model {
             command: ModelCommand::Download { name },
         } => {
-            // A command backend transcribes with its own model and needs only the VAD model,
-            // unless a Whisper model is asked for by name.
-            let name = name.or_else(|| {
-                (config.transcribe.backend == TranscribeBackend::Whisper)
-                    .then(|| config.transcribe.model.clone())
-            });
             let mut wanted = Vec::new();
-            if let Some(name) = name {
-                wanted.push(
-                    models::find_whisper(&name)
-                        .with_context(|| format!("unknown Whisper model {name:?}"))?,
-                );
+            match name {
+                Some(name) => match semantic::model::find(&name) {
+                    Some(m) => wanted.extend(m.files()),
+                    None => {
+                        wanted.push(models::find_whisper(&name).with_context(|| {
+                            format!("unknown model {name:?}; see `kute model list`")
+                        })?);
+                        wanted.push(&models::VAD_MODEL);
+                    }
+                },
+                None => {
+                    // A command backend transcribes with its own model and needs only the
+                    // VAD model.
+                    if config.transcribe.backend == TranscribeBackend::Whisper {
+                        let name = &config.transcribe.model;
+                        wanted.push(
+                            models::find_whisper(name)
+                                .with_context(|| format!("unknown Whisper model {name:?}"))?,
+                        );
+                    }
+                    wanted.push(&models::VAD_MODEL);
+                    if let Some(m) = semantic::configured_model(&config) {
+                        wanted.extend(m.files());
+                    }
+                }
             }
-            wanted.push(&models::VAD_MODEL);
             for info in wanted {
                 let mut progress = Progress::new(info.name, std::io::stderr().is_terminal());
                 let result = models::download(&store.models_dir(), info, &mut |done, total| {
@@ -1069,8 +1101,173 @@ fn list(store: &Store, since: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn search(store: &Store, config: &Config, query: &str, limit: usize) -> Result<()> {
-    let hits = pipeline::open_index(store)?.search(query, limit)?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchMode {
+    /// Keyword and semantic results, fused; keyword only when there is no search model.
+    Hybrid,
+    Exact,
+    Semantic,
+}
+
+fn search(
+    store: &Store,
+    config: &Config,
+    query: &str,
+    limit: usize,
+    mode: SearchMode,
+) -> Result<()> {
+    let index = pipeline::open_index(store)?;
+    let embedder = match mode {
+        SearchMode::Exact => None,
+        _ => semantic::embedder(config, store)?,
+    };
+    let Some(embedder) = embedder else {
+        let why = match semantic::configured_model(config) {
+            None => "search.model is \"none\"".to_string(),
+            Some(m) => format!(
+                "the search model is not downloaded; run `kute model download {}`",
+                m.name
+            ),
+        };
+        match mode {
+            SearchMode::Semantic => bail!("no semantic search: {why}"),
+            SearchMode::Hybrid if semantic::configured_model(config).is_some() => {
+                eprintln!("kute: keyword matches only, {why}");
+            }
+            _ => {}
+        }
+        return print_keyword_hits(store, config, index.search(query, limit)?);
+    };
+    let model = embedder.info.name;
+    let (embedded, total) = index.embedded_count(model)?;
+    if embedded < total {
+        eprintln!(
+            "kute: {} of {total} chunks have no vector yet and can only match by keyword; run `kute reindex`",
+            total - embedded
+        );
+    }
+    // More candidates than shown, so fusion has overlap to work with.
+    let pool = limit.saturating_mul(3).max(limit);
+    let nearest: Vec<i64> = index
+        .nearest(model, &embedder.embed_query(query)?, pool)?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let ids = if mode == SearchMode::Semantic {
+        nearest.into_iter().take(limit).collect()
+    } else {
+        let mut keyword = Vec::new();
+        for hit in index.search_any(query, pool)? {
+            if let Some(id) = index.chunk_for(&hit)?
+                && !keyword.contains(&id)
+            {
+                keyword.push(id);
+            }
+        }
+        semantic::fuse(&[&keyword, &nearest], limit)
+    };
+    if ids.is_empty() {
+        println!("no matches");
+    }
+    let mut sessions = std::collections::HashMap::new();
+    for id in ids {
+        if let Some(hit) = index.chunk(id)? {
+            print_chunk(store, config, &mut sessions, &hit);
+        }
+    }
+    Ok(())
+}
+
+/// A session's labels and transcript lines, read once for all the chunks shown from it.
+struct ShownSession {
+    labels: crate::config::Labels,
+    /// Each conversation's lines, by conversation number.
+    lines: std::collections::HashMap<u32, Vec<crate::merge::Line>>,
+}
+
+fn load_shown(store: &Store, config: &Config, id: &str) -> Option<ShownSession> {
+    let session = store.resolve(id).ok()?;
+    let meta = session.load_meta().ok()?;
+    let me = session.load_track(Track::Me).ok()?;
+    let others = session.load_track(Track::Others).ok()?;
+    Some(ShownSession {
+        labels: meta.labels(&config.labels),
+        lines: meta
+            .conversations
+            .iter()
+            .map(|c| (c.n, render::conversation_lines(c, &me, &others)))
+            .collect(),
+    })
+}
+
+fn print_chunk(
+    store: &Store,
+    config: &Config,
+    sessions: &mut std::collections::HashMap<String, Option<ShownSession>>,
+    hit: &crate::index::ChunkHit,
+) {
+    let shown = sessions
+        .entry(hit.session_id.clone())
+        .or_insert_with(|| load_shown(store, config, &hit.session_id));
+    let title = hit
+        .title
+        .as_deref()
+        .map(|t| format!("  {t}"))
+        .unwrap_or_default();
+    match semantic::ChunkKind::parse(&hit.kind) {
+        Some(semantic::ChunkKind::Lines) => {
+            let at = hit
+                .started_at
+                .parse::<jiff::Zoned>()
+                .map(|z| {
+                    time::add_ms(&z, hit.start_ms.unwrap_or(0))
+                        .strftime("%H:%M:%S")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            println!("{}  {at}{title}", hit.session_id);
+            // The lines again, with who said each; the chunk's own text if the session
+            // can't be read.
+            let (start, end) = (hit.start_ms.unwrap_or(0), hit.end_ms.unwrap_or(u64::MAX));
+            let lines: Vec<_> = shown
+                .as_ref()
+                .and_then(|s| s.lines.get(&hit.conversation.unwrap_or(0)).map(|l| (s, l)))
+                .map(|(s, lines)| {
+                    lines
+                        .iter()
+                        .filter(|l| l.start_ms >= start && l.start_ms <= end)
+                        .map(|l| {
+                            format!("{}: {}", render::label(&s.labels, l.track), l.text.trim())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if lines.is_empty() {
+                for l in hit.text.lines() {
+                    println!("    {l}");
+                }
+            } else {
+                for l in lines {
+                    println!("    {l}");
+                }
+            }
+        }
+        Some(semantic::ChunkKind::Summary) => {
+            println!(
+                "{}  conversation {} summary{title}",
+                hit.session_id,
+                hit.conversation.unwrap_or(0)
+            );
+            println!("    {}", hit.text.replace('\n', " "));
+        }
+        _ => {
+            println!("{}  notes{title}", hit.session_id);
+            println!("    {}", hit.text.replace('\n', " "));
+        }
+    }
+}
+
+fn print_keyword_hits(store: &Store, config: &Config, hits: Vec<crate::index::Hit>) -> Result<()> {
     if hits.is_empty() {
         println!("no matches");
     }
@@ -1115,6 +1312,9 @@ fn search(store: &Store, config: &Config, query: &str, limit: usize) -> Result<(
                     hit.text.replace('\n', " ")
                 );
             }
+            HitKind::Notes => {
+                println!("{}  notes: {}", hit.session_id, hit.text.replace('\n', " "));
+            }
         }
     }
     Ok(())
@@ -1136,6 +1336,23 @@ fn model_list(store: &Store, config: &Config) {
             "{:<22} {:>6} MB  {present}{default}",
             info.name,
             info.size / 1_000_000
+        );
+    }
+    for m in semantic::model::EMBED_MODELS {
+        let present = if m.is_downloaded(&store.models_dir()) {
+            "downloaded"
+        } else {
+            "-"
+        };
+        let default = if m.name == config.search.model {
+            " (search)"
+        } else {
+            ""
+        };
+        println!(
+            "{:<22} {:>6} MB  {present}{default}",
+            m.name,
+            m.size() / 1_000_000
         );
     }
 }

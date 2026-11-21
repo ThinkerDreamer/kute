@@ -65,7 +65,7 @@ import recordings made elsewhere. See
 
 ```bash
 cargo install kute         # or `cargo install --path .` in a clone
-kute model download        # large-v3-turbo (1.6 GB) and the Silero VAD model
+kute model download        # large-v3-turbo (1.6 GB), the Silero VAD model and the search model
 kute doctor                # checks PipeWire, ffmpeg, the GPU backend, models and the summarizer
 ```
 
@@ -127,7 +127,7 @@ Import two recordings, your microphone first, then everyone else:
 kute import me.wav others.wav --start "2026-10-08 15:00" --title "Planning"
 kute show last              # the transcript
 kute show last --summary    # the summary
-kute search "patch format"  # across all calls
+kute search "patch format"  # across all calls, by words and by meaning
 kute list
 ```
 

@@ -7,6 +7,7 @@ use crate::gpu;
 use crate::index::Index;
 use crate::models;
 use crate::render;
+use crate::semantic::{self, ChunkKind};
 use crate::store::{
     CompressionStage, Meta, Session, SessionState, SkipReason, Stage, Step, Store, Track,
     write_atomic,
@@ -508,24 +509,40 @@ pub fn write_documents(session: &Session, meta: &Meta, labels: &Labels) -> Resul
 
 /// Replaces everything the index knows about one session with what is on disk.
 pub fn index_session(index: &Index, session: &Session) -> Result<()> {
+    write_session_rows(index, session)?;
+    index.prune_vectors()
+}
+
+/// `index_session` without pruning the vectors no chunk uses, for `reindex_all`: mid-way
+/// through, the sessions not reindexed yet have no chunks.
+fn write_session_rows(index: &Index, session: &Session) -> Result<()> {
     let meta = session.load_meta()?;
-    index.delete_session(&meta.id)?;
+    // Keeps the vectors: most of the chunks come back with the same text.
+    index.clear_session(&meta.id)?;
     index.upsert_session(&meta)?;
     let me = session.load_track(Track::Me)?;
     let others = session.load_track(Track::Others)?;
+    let mut chunks = Vec::new();
     for c in meta
         .conversations
         .iter()
         .filter(|c| !c.needs_transcription())
     {
-        index.replace_lines(&meta.id, c.n, &render::conversation_lines(c, &me, &others))?;
+        let lines = render::conversation_lines(c, &me, &others);
+        index.replace_lines(&meta.id, c.n, &lines)?;
+        chunks.extend(semantic::line_chunks(c.n, &lines));
         if c.stage == Stage::Summarized
             && let Ok(text) = fs::read_to_string(session.conversation_summary_path(c.n))
         {
             index.replace_summary(&meta.id, c.n, Some(&text))?;
+            chunks.extend(semantic::text_chunks(ChunkKind::Summary, Some(c.n), &text));
         }
     }
-    Ok(())
+    if let Some(notes) = &meta.notes {
+        index.add_notes(&meta.id, notes)?;
+        chunks.extend(semantic::text_chunks(ChunkKind::Notes, None, notes));
+    }
+    index.add_chunks(&meta.id, &chunks)
 }
 
 /// Rebuilds the index from every session folder. A broken session is reported on stderr
@@ -561,11 +578,12 @@ pub fn reindex_all(store: &Store, index: &Index) -> Result<usize> {
     index.clear()?;
     let mut count = 0;
     for session in store.list()? {
-        match index_session(index, &session) {
+        match write_session_rows(index, &session) {
             Ok(()) => count += 1,
             Err(e) => eprintln!("kute: skipping {}: {e:#}", session.id),
         }
     }
+    index.prune_vectors()?;
     Ok(count)
 }
 
