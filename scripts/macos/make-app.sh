@@ -33,7 +33,7 @@ install -m 755 target/release/kute "$app/Contents/MacOS/kute"
 if [ "$identity" = "-" ]; then
   echo "signing ad hoc: macOS will ask for permissions again after every update" >&2
 fi
-codesign --force --sign "$identity" "$app"
+codesign --force --entitlements scripts/macos/entitlements.plist --sign "$identity" "$app"
 codesign --verify --strict "$app"
 
 zip="dist/Kute-$label-macos-$arch.zip"

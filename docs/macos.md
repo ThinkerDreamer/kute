@@ -33,18 +33,20 @@ Its log is `~/Library/Logs/kute.log`. Recordings, transcripts and summaries go t
 
 ## Permissions
 
-The first time kute records, macOS asks whether **Kute** may use the **Microphone** and
-record **system audio**. Allow both. Without the first, your track is silent; without the
-second, the others' track is.
+When `kute daemon` starts (or records for the first time), macOS asks whether **Kute** may use
+the **Microphone** and record **system audio**. Allow both. Without the first, your track is
+silent; without the second, the others' track is.
 
 If no prompt appears, or you clicked Don't Allow, open **System Settings › Privacy &
 Security** and turn Kute on under **Microphone** and under **Screen & System Audio
 Recording** (in its "System Audio Recording Only" list), adding it with **+** if it isn't
 listed. Then restart kute: `kute service install` again, or log out and back in.
 
-Run kute through the app (the `kute` link above, or `kute service install`), so macOS asks on
-Kute's behalf. A `kute daemon` started in a terminal records with Terminal's permissions
-instead.
+Run the daemon via `kute service install` (or `open /Applications/Kute.app --args daemon`) so
+macOS asks on **Kute**'s behalf. Starting `kute daemon` directly in a terminal (even through
+the `/opt/homebrew/bin/kute` symlink) attributes permissions to the terminal app instead; if
+that terminal lacks `NSMicrophoneUsageDescription` or `NSAudioCaptureUsageDescription`, macOS
+cannot show a permission prompt and delivers silent audio.
 
 ## Testing it
 

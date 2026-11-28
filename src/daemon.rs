@@ -712,6 +712,8 @@ pub fn run(store: Store, config: Config) -> Result<()> {
         daemon.enqueue(job)?;
     }
     eprintln!("kute: daemon started");
+    #[cfg(target_os = "macos")]
+    thread::spawn(check_macos_permissions);
     let clock = Instant::now();
     let mut shown = None;
     for event in events {
@@ -729,6 +731,22 @@ pub fn run(store: Store, config: Config) -> Result<()> {
     }
     let _ = daemon.worker.send(WorkerMsg::Shutdown);
     Ok(())
+}
+
+/// Checks and (when running under an app with usage descriptions) requests macOS Microphone
+/// and System Audio Recording permissions on startup so prompts appear before the first call.
+#[cfg(target_os = "macos")]
+fn check_macos_permissions() {
+    use crate::coreaudio::permissions;
+    let (status, responsible) = permissions::ensure_microphone(Duration::from_secs(60));
+    if let Some(msg) = permissions::microphone_problem(status, &responsible) {
+        eprintln!("kute: {msg}");
+    }
+    if let Some(msg) = permissions::audio_capture_warning(&responsible) {
+        eprintln!("kute: {msg}");
+    } else if let Err(e) = crate::coreaudio::capture::probe_system_audio_tap() {
+        eprintln!("kute: probing system audio permission: {e:#}");
+    }
 }
 
 /// The summarizer's API keys from kute's env file, which systemd loads for the daemon on

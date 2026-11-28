@@ -117,11 +117,7 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
     flush(&mut checks);
     checks.push(pipewire(&config));
     #[cfg(target_os = "macos")]
-    checks.push(Check::ok(
-        "permissions",
-        "macOS asks for Microphone and System Audio Recording the first time kute records; \
-         allow both, or the tracks come out silent",
-    ));
+    checks.extend(macos_permissions());
     flush(&mut checks);
     checks.push(gpu(&config));
     checks.extend(model_checks(&config, &shell_path, service_path.as_deref()));
@@ -305,6 +301,48 @@ fn pipewire(config: &Config) -> Check {
         Ok(snap) => pipewire_check(&snap, config.capture.mic.as_deref()),
         Err(e) => Check::fail(AUDIO, format!("can't list audio devices: {e:#}")),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_permissions() -> Vec<Check> {
+    use crate::coreaudio::permissions::{self, MicAuth};
+    let responsible = permissions::ResponsibleApp::current();
+    let who = responsible.display_name();
+    let mut checks = Vec::new();
+    let mic = permissions::microphone_status();
+    checks.push(match mic {
+        MicAuth::Authorized => Check::ok("microphone", format!("allowed for {who}")),
+        MicAuth::NotDetermined if !responsible.can_prompt_microphone() => Check::warn(
+            "microphone",
+            format!(
+                "not granted; {who} lacks NSMicrophoneUsageDescription, so macOS cannot prompt \
+                 from this shell — install the launchd agent from Kute.app (`kute service install`)"
+            ),
+        ),
+        MicAuth::NotDetermined => Check::warn(
+            "microphone",
+            format!("not granted yet for {who}; macOS will ask when kute daemon starts or records"),
+        ),
+        MicAuth::Denied | MicAuth::Restricted => Check::fail(
+            "microphone",
+            format!(
+                "denied for {who}; enable it in System Settings > Privacy & Security > Microphone"
+            ),
+        ),
+    });
+    if let Some(msg) = permissions::audio_capture_warning(&responsible) {
+        checks.push(Check::warn("system audio", msg));
+    } else {
+        checks.push(Check::ok(
+            "system audio",
+            format!(
+                "macOS asks for {who} on first tap; if the others' track is silent, allow it \
+                 under System Settings > Privacy & Security > Screen & System Audio Recording \
+                 (System Audio Recording Only)"
+            ),
+        ));
+    }
+    checks
 }
 
 #[cfg(not(target_os = "macos"))]

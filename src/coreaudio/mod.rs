@@ -8,6 +8,7 @@
 //! helper processes, so a stream's app is the app macOS holds responsible for the helper.
 
 pub mod capture;
+pub mod permissions;
 
 use crate::pw::{App, MonitorEvent, Snapshot, Source, Stream, StreamKind};
 use objc2::rc::Retained;
@@ -171,7 +172,7 @@ pub(crate) fn device_by_uid(uid: &str) -> Option<AudioObjectID> {
         .find(|&id| device_uid(id).as_deref() == Some(uid))
 }
 
-fn process_path(pid: i32) -> Option<String> {
+pub(crate) fn process_path(pid: i32) -> Option<String> {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer holds `buf.len()` bytes.
     let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
@@ -184,7 +185,7 @@ fn process_path(pid: i32) -> Option<String> {
 
 /// The process macOS holds responsible for `pid`: the browser for its helpers. This is a
 /// private libSystem call, looked up at run time so kute still works where it is missing.
-fn responsible_pid(pid: i32) -> Option<i32> {
+pub(crate) fn responsible_pid(pid: i32) -> Option<i32> {
     type Responsible = unsafe extern "C" fn(i32) -> i32;
     let name = c"responsibility_get_pid_responsible_for_pid";
     // SAFETY: dlsym with a valid C string.

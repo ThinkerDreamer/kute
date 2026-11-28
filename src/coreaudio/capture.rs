@@ -2,7 +2,9 @@
 //! system plays except kute itself. Both arrive as f32 at the device's rate and leave as
 //! the 16 kHz mono S16LE that `pw-record` gives on Linux.
 
-use super::{GLOBAL, INPUT, SYSTEM, check, default_device, device_by_uid, device_uid, get};
+use super::{
+    GLOBAL, INPUT, SYSTEM, check, default_device, device_by_uid, device_uid, get, permissions,
+};
 use crate::capture::{Capture, CaptureSource};
 use crate::resample::Resampler;
 use crate::store::Track;
@@ -23,6 +25,12 @@ use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::ptr::NonNull;
 use std::sync::mpsc;
+use std::time::Duration;
+
+/// 5 seconds of 16 kHz mono audio: if a capture produces only digital zeros for this long,
+/// macOS TCC has almost certainly muted the track.
+const SILENCE_WARN_SAMPLES: u64 = 16_000 * 5;
+const MIC_PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct CoreAudio;
 
@@ -30,6 +38,10 @@ impl CaptureSource for CoreAudio {
     fn open(&self, track: Track, target: Option<&str>) -> Result<Capture> {
         match track {
             Track::Me => {
+                let (status, responsible) = permissions::ensure_microphone(MIC_PROMPT_TIMEOUT);
+                if let Some(msg) = permissions::microphone_problem(status, &responsible) {
+                    eprintln!("kute: {msg}");
+                }
                 let device = match target {
                     Some(uid) => device_by_uid(uid)
                         .with_context(|| format!("no input device with UID {uid:?}"))?,
@@ -39,18 +51,41 @@ impl CaptureSource for CoreAudio {
                 let asbd: AudioStreamBasicDescription =
                     get(device, kAudioDevicePropertyStreamFormat, INPUT, None)?;
                 let format = float_format(&asbd, "the microphone")?;
-                start(device, format, Buffers::All, None)
+                start(track, device, format, Buffers::All, None)
             }
             Track::Others => {
+                let responsible = permissions::ResponsibleApp::current();
+                if let Some(msg) = permissions::audio_capture_warning(&responsible) {
+                    eprintln!("kute: {msg}");
+                }
                 let tap = Tap::create()?;
                 let asbd: AudioStreamBasicDescription =
                     get(tap.tap, kAudioTapPropertyFormat, GLOBAL, None)?;
                 let format = float_format(&asbd, "the system output tap")?;
                 let device = tap.aggregate;
-                start(device, format, Buffers::Last(format.channels), Some(tap))
+                start(track, device, format, Buffers::Last(format.channels), Some(tap))
             }
         }
     }
+}
+
+/// Briefly opens and starts a system audio process tap so macOS presents the System Audio
+/// Recording permission prompt (if not yet decided) before a real call begins.
+pub fn probe_system_audio_tap() -> Result<()> {
+    let tap = Tap::create()?;
+    let asbd: AudioStreamBasicDescription = get(tap.tap, kAudioTapPropertyFormat, GLOBAL, None)?;
+    let format = float_format(&asbd, "the system output tap")?;
+    let device = tap.aggregate;
+    let capture = start(
+        Track::Others,
+        device,
+        format,
+        Buffers::Last(format.channels),
+        Some(tap),
+    )?;
+    std::thread::sleep(Duration::from_millis(200));
+    capture.stop();
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,6 +190,7 @@ impl Drop for Running {
 /// Starts an IOProc on `device` whose audio a converter thread turns into 16 kHz mono PCM
 /// on a socket, the read end of which is the capture's reader.
 fn start(
+    track: Track,
     device: AudioObjectID,
     format: Format,
     which: Buffers,
@@ -179,8 +215,22 @@ fn start(
         .name("kute-capture".into())
         .spawn(move || {
             let mut resampler = Resampler::new(format.rate, format.channels);
+            let mut silent_samples: u64 = 0;
+            let mut saw_audio = false;
+            let mut warned_silent = false;
             for chunk in rx {
                 let pcm = resampler.process(&chunk);
+                if !saw_audio {
+                    if pcm.iter().any(|&s| s != 0) {
+                        saw_audio = true;
+                    } else {
+                        silent_samples += pcm.len() as u64;
+                        if !warned_silent && silent_samples >= SILENCE_WARN_SAMPLES {
+                            warned_silent = true;
+                            warn_silent_track(track);
+                        }
+                    }
+                }
                 let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
                 // The reader is gone: the capture stopped.
                 if writer.write_all(&bytes).is_err() {
@@ -217,6 +267,22 @@ fn start(
     // Stopping drops the IOProc and its block, whose sender ends the converter, which
     // closes the socket: the reader sees EOF.
     Ok(Capture::new(Box::new(reader), move || drop(running)))
+}
+
+fn warn_silent_track(track: Track) {
+    let responsible = permissions::ResponsibleApp::current();
+    let who = responsible.display_name();
+    match track {
+        Track::Me => eprintln!(
+            "kute: microphone track has been completely silent; check System Settings > Privacy & \
+             Security > Microphone for {who}"
+        ),
+        Track::Others => eprintln!(
+            "kute: system audio track has been completely silent; if audio is playing, check \
+             System Settings > Privacy & Security > Screen & System Audio Recording (System \
+             Audio Recording Only) for {who}"
+        ),
+    }
 }
 
 /// A process tap of the system output, and the private aggregate device that reads it.

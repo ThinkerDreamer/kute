@@ -38,12 +38,23 @@ fn xml_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The agent's plist. It restarts the daemon when it fails, and runs it as interactive so
-/// macOS doesn't throttle a recording.
+/// The agent's plist. It restarts the daemon when it fails, and runs it as interactive in the
+/// Aqua GUI session so macOS doesn't throttle recordings and can show TCC permission prompts.
 pub fn render(spec: &UnitSpec, log: &Path) -> String {
+    render_with_bundle(spec, log, bundle_id_for_exe(&spec.exe).as_deref())
+}
+
+fn render_with_bundle(spec: &UnitSpec, log: &Path, bundle_id: Option<&str>) -> String {
     let exe = xml_escape(&spec.exe.to_string_lossy());
     let path = xml_escape(&spec.path);
     let log = xml_escape(&log.to_string_lossy());
+    let associated = match bundle_id {
+        Some(id) => format!(
+            "\t<key>AssociatedBundleIdentifiers</key>\n\t<string>{}</string>\n",
+            xml_escape(id)
+        ),
+        None => String::new(),
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -52,7 +63,7 @@ pub fn render(spec: &UnitSpec, log: &Path) -> String {
 <dict>
 	<key>Label</key>
 	<string>{LABEL}</string>
-	<key>ProgramArguments</key>
+{associated}	<key>ProgramArguments</key>
 	<array>
 		<string>{exe}</string>
 		<string>daemon</string>
@@ -62,6 +73,8 @@ pub fn render(spec: &UnitSpec, log: &Path) -> String {
 		<key>PATH</key>
 		<string>{path}</string>
 	</dict>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -81,6 +94,17 @@ pub fn render(spec: &UnitSpec, log: &Path) -> String {
 </plist>
 "#
     )
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_id_for_exe(exe: &Path) -> Option<String> {
+    let bundle = crate::coreaudio::permissions::app_bundle_from_path(&exe.to_string_lossy())?;
+    crate::coreaudio::permissions::bundle_identifier(&bundle)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn bundle_id_for_exe(_exe: &Path) -> Option<String> {
+    None
 }
 
 /// `gui/<uid>`: the login session's launchd domain.
@@ -251,10 +275,18 @@ mod tests {
             path: "/opt/homebrew/bin:/usr/bin".into(),
             env_file: String::new(),
         };
-        let plist = render(&spec, Path::new("/Users/alex/Library/Logs/kute.log"));
+        let plist = render_with_bundle(
+            &spec,
+            Path::new("/Users/alex/Library/Logs/kute.log"),
+            Some("io.github.thinkerdreamer.kute"),
+        );
         assert!(plist.contains("<string>/Applications/Kute.app/Contents/MacOS/kute</string>"));
         assert!(plist.contains("<string>daemon</string>"));
         assert!(plist.contains("<string>/opt/homebrew/bin:/usr/bin</string>"));
+        assert!(plist.contains("<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>"));
+        assert!(plist.contains(
+            "<key>AssociatedBundleIdentifiers</key>\n\t<string>io.github.thinkerdreamer.kute</string>"
+        ));
         assert!(plist.contains(MARKER));
     }
 

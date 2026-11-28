@@ -74,14 +74,24 @@ WantedBy=default.target
 /// The binary the daemon should run: the one running now. When kute was started through a
 /// link that leads to this binary (`~/.nix-profile/bin/kute`, `~/.cargo/bin/kute`), the link
 /// is kept, so an update that moves the binary (a new Nix store path) still finds it.
+///
+/// On macOS, a binary inside an `.app` bundle must be launched by its bundle path (not a
+/// symlink in `/opt/homebrew/bin`) so launchd attributes TCC permissions to the app bundle.
 fn daemon_exe(argv0: Option<&OsStr>, shell_path: &OsStr) -> Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot find the running kute binary")?;
     let real = exe.canonicalize().unwrap_or_else(|_| exe.clone());
+    if cfg!(target_os = "macos") && is_app_bundle_exe(&real) {
+        return Ok(real);
+    }
     let started_as = argv0.and_then(|a| find_program(Path::new(a), shell_path));
     Ok(match started_as {
         Some(link) if link.canonicalize().is_ok_and(|l| l == real) => link,
         _ => real,
     })
+}
+
+pub(crate) fn is_app_bundle_exe(path: &Path) -> bool {
+    path.to_string_lossy().contains(".app/Contents/MacOS/")
 }
 
 /// Where `program` (as typed: a bare name searched on `shell_path`, or a path) is, as an
@@ -377,6 +387,14 @@ mod tests {
     fn the_path_always_has_usr_bin() {
         let path = daemon_path(OsStr::new(""), Path::new("/home/alex"), None);
         assert_eq!(path, "/home/alex/.local/bin:/home/alex/.cargo/bin:/usr/bin");
+    }
+
+    #[test]
+    fn app_bundle_executables_are_detected() {
+        assert!(is_app_bundle_exe(Path::new(
+            "/Applications/Kute.app/Contents/MacOS/kute"
+        )));
+        assert!(!is_app_bundle_exe(Path::new("/opt/homebrew/bin/kute")));
     }
 
     #[test]
