@@ -74,7 +74,8 @@ to each [release](https://github.com/ThinkerDreamer/kute/releases), and Nix user
 the flake in this repository. See [Installing](docs/install.md) for both.
 
 `kute model list` shows the other Whisper models; `kute model download small` fetches one.
-Downloads are checked against known SHA-256 sums.
+Downloads are checked against known SHA-256 sums, and an interrupted one picks up where it
+left off.
 
 ## Record calls
 

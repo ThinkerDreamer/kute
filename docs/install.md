@@ -96,8 +96,10 @@ kute model download bge-m3   # a larger search model (set search.model to use it
 ```
 
 Models are stored in the `models` folder of kute's data directory (`~/.local/share/kute/models`
-unless you set `XDG_DATA_HOME` or `storage.dir`) and checked against known SHA-256 sums. Pick
-one in the config with `transcribe.model`; a path to any ggml `.bin` file works too.
+unless you set `XDG_DATA_HOME` or `storage.dir`) and checked against known SHA-256 sums. A
+download that gets cut off retries by itself a few times; if it still fails, running the same
+command again continues from where it stopped. Pick one in the config with `transcribe.model`;
+a path to any ggml `.bin` file works too.
 
 | Model | Size | Notes |
 |---|---|---|
