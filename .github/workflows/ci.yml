@@ -138,7 +138,7 @@ jobs:
         run: echo "zip=$(scripts/macos/make-app.sh | tail -n1)" >> "$GITHUB_OUTPUT"
       - name: Show the signature
         run: codesign -dv --verbose=2 dist/Kute.app 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Kute-macos
           path: ${{ steps.app.outputs.zip }}
