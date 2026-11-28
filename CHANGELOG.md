@@ -5,6 +5,25 @@ All notable changes to kute are listed here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a new feature or a
 breaking change bumps the minor version and a fix bumps the patch version.
 
+## [0.7.0] - 2026-11-28
+
+### Added
+
+- **search:** Semantic search with a local multilingual model
+- **models:** Resume interrupted model downloads
+- Experimental macOS support (Apple Silicon, macOS 14.2 or later): see docs/macos.md
+- **macos:** Detect and record calls through Core Audio
+- **macos:** `kute service install` writes a launchd agent
+- **macos:** Build Kute.app, signed with a self-made identity
+
+### Fixed
+
+- **macos:** Request microphone and system audio permissions properly
+
+### Packaging
+
+- **release:** Attach Kute.app for macOS to each release
+
 ## [0.6.0] - 2026-11-17
 
 ### Added
@@ -166,6 +185,7 @@ breaking change bumps the minor version and a fix bumps the patch version.
 
 - Install, configuration, privacy, troubleshooting and contributing guides ([#1](https://github.com/ThinkerDreamer/kute/pull/1))
 
+[0.7.0]: https://github.com/ThinkerDreamer/kute/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ThinkerDreamer/kute/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ThinkerDreamer/kute/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/ThinkerDreamer/kute/compare/v0.4.0...v0.4.1

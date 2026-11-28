@@ -61,6 +61,9 @@ commit_preprocessors = [
   { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/ThinkerDreamer/kute/pull/${1}))" },
   # Commands named in a summary read better as code than with a capital K.
   { pattern = 'kute status --json says', replace = "`kute status --json` says" },
+  { pattern = 'kute service install writes', replace = "`kute service install` writes" },
+  # The first macOS step, worded for the release that ships all of macOS support.
+  { pattern = 'build and run on macOS without call recording', replace = "experimental macOS support (Apple Silicon, macOS 14.2 or later): see docs/macos.md" },
 ]
 # The HTML comments keep the groups in this order; striptags drops them from the output.
 commit_parsers = [
