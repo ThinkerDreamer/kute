@@ -72,8 +72,10 @@ impl ResponsibleApp {
             Some(bundle) => {
                 let info = read_info_plist(bundle);
                 (
-                    info.as_ref().map(|d| plist_has_nonempty_string(d, "NSMicrophoneUsageDescription")),
-                    info.as_ref().map(|d| plist_has_nonempty_string(d, "NSAudioCaptureUsageDescription")),
+                    info.as_ref()
+                        .map(|d| plist_has_nonempty_string(d, "NSMicrophoneUsageDescription")),
+                    info.as_ref()
+                        .map(|d| plist_has_nonempty_string(d, "NSAudioCaptureUsageDescription")),
                 )
             }
             None => (Some(false), Some(false)),
@@ -279,7 +281,10 @@ mod tests {
         assert!(msg.contains("Tecolot"), "{msg}");
         assert!(msg.contains("NSMicrophoneUsageDescription"), "{msg}");
         let tap_msg = audio_capture_warning(&responsible).unwrap();
-        assert!(tap_msg.contains("NSAudioCaptureUsageDescription"), "{tap_msg}");
+        assert!(
+            tap_msg.contains("NSAudioCaptureUsageDescription"),
+            "{tap_msg}"
+        );
     }
 
     #[test]
@@ -307,7 +312,13 @@ mod tests {
             Some("io.github.thinkerdreamer.kute")
         );
         let dict = read_info_plist(&bundle).unwrap();
-        assert!(plist_has_nonempty_string(&dict, "NSMicrophoneUsageDescription"));
-        assert!(!plist_has_nonempty_string(&dict, "NSAudioCaptureUsageDescription"));
+        assert!(plist_has_nonempty_string(
+            &dict,
+            "NSMicrophoneUsageDescription"
+        ));
+        assert!(!plist_has_nonempty_string(
+            &dict,
+            "NSAudioCaptureUsageDescription"
+        ));
     }
 }

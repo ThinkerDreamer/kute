@@ -7,7 +7,7 @@
 //! responsible, which may be nothing it can show a prompt for.
 
 use crate::ipc::{self, Request, Response};
-use crate::service::{Restart, UnitSpec, plan_restart};
+use crate::service::{Restart, UnitSpec, is_app_bundle_exe, plan_restart};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -180,7 +180,7 @@ pub fn install(spec: &UnitSpec, force: bool, print: bool) -> Result<()> {
         println!("wrote {}", path.display());
     }
     println!("daemon: {}", spec.exe.display());
-    if !spec.exe.to_string_lossy().contains(".app/Contents/MacOS/") {
+    if !is_app_bundle_exe(&spec.exe) {
         println!(
             "note: this kute is not inside an app bundle, so macOS may not ask it for \
              Microphone and System Audio Recording; see docs/macos.md"

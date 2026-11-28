@@ -30,7 +30,6 @@ use std::time::Duration;
 /// 5 seconds of 16 kHz mono audio: if a capture produces only digital zeros for this long,
 /// macOS TCC has almost certainly muted the track.
 const SILENCE_WARN_SAMPLES: u64 = 16_000 * 5;
-const MIC_PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct CoreAudio;
 
@@ -38,7 +37,10 @@ impl CaptureSource for CoreAudio {
     fn open(&self, track: Track, target: Option<&str>) -> Result<Capture> {
         match track {
             Track::Me => {
-                let (status, responsible) = permissions::ensure_microphone(MIC_PROMPT_TIMEOUT);
+                // The daemon asks for the permission when it starts; waiting on the prompt
+                // here would hold up the call's recording.
+                let status = permissions::microphone_status();
+                let responsible = permissions::ResponsibleApp::current();
                 if let Some(msg) = permissions::microphone_problem(status, &responsible) {
                     eprintln!("kute: {msg}");
                 }
@@ -63,7 +65,13 @@ impl CaptureSource for CoreAudio {
                     get(tap.tap, kAudioTapPropertyFormat, GLOBAL, None)?;
                 let format = float_format(&asbd, "the system output tap")?;
                 let device = tap.aggregate;
-                start(track, device, format, Buffers::Last(format.channels), Some(tap))
+                start(
+                    track,
+                    device,
+                    format,
+                    Buffers::Last(format.channels),
+                    Some(tap),
+                )
             }
         }
     }

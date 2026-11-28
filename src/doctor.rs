@@ -316,7 +316,7 @@ fn macos_permissions() -> Vec<Check> {
             "microphone",
             format!(
                 "not granted; {who} lacks NSMicrophoneUsageDescription, so macOS cannot prompt \
-                 from this shell — install the launchd agent from Kute.app (`kute service install`)"
+                 from this shell; install the launchd agent from Kute.app (`kute service install`)"
             ),
         ),
         MicAuth::NotDetermined => Check::warn(

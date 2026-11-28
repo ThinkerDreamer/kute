@@ -203,10 +203,8 @@ pub(crate) fn responsible_pid(pid: i32) -> Option<i32> {
 /// The app an executable belongs to: the outermost `.app` bundle in its path (helpers sit
 /// inside their app's bundle), and the executable's file name.
 pub fn app_from_path(path: &str) -> App {
-    let name = path
-        .split('/')
-        .find_map(|c| c.strip_suffix(".app"))
-        .map(str::to_string);
+    let name = permissions::app_bundle_from_path(path)
+        .and_then(|bundle| Some(bundle.file_stem()?.to_string_lossy().into_owned()));
     let binary = path.rsplit('/').next().filter(|b| !b.is_empty());
     App {
         name,
