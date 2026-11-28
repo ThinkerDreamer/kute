@@ -77,11 +77,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan-dev glslc
       - run: cargo build --all-targets
 
+  # One job for everything macOS: private repositories get few free macOS minutes, so this
+  # boots a single standard runner, and a newer push to the same PR cancels a running one.
+  # Kute.app for testers comes out at the end: download it from the run's artifacts. It is
+  # signed with the self-signed identity from scripts/macos/make-signing-identity.sh when the
+  # repository has its secrets, so macOS keeps Kute's permissions across builds; ad hoc
+  # otherwise.
   macos:
-    name: clippy, tests on macOS (Metal)
-    runs-on: macos-15-xlarge
+    name: macOS (Metal) and Kute.app
+    runs-on: macos-15
+    timeout-minutes: 45
+    concurrency:
+      group: macos-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      HAS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_P12 != '' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -93,26 +107,6 @@ jobs:
       # Metal comes in on macOS by itself; the default `vulkan` feature would need the SDK.
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo test --no-default-features
-      - name: Clippy for the macOS probe (contrib/macos-spike)
-        run: cargo clippy --manifest-path contrib/macos-spike/Cargo.toml -- -D warnings
-
-  # Kute.app for testers: download it from the run's artifacts. Signed with the self-signed
-  # identity from scripts/macos/make-signing-identity.sh when the repository has its secrets,
-  # so macOS keeps Kute's permissions across builds; ad hoc otherwise.
-  macos-app:
-    name: Kute.app (macOS)
-    needs: macos
-    runs-on: macos-15-xlarge
-    env:
-      HAS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_P12 != '' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-macos-release
       - name: Import the signing identity
         if: env.HAS_SIGNING_IDENTITY == 'true'
         env:
