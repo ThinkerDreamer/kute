@@ -13,7 +13,11 @@ You need a Mac with Apple Silicon (M1 or later) on macOS 14.2 or later.
 
 1. Install ffmpeg, which kute uses to compress recordings: `brew install ffmpeg`
    ([Homebrew](https://brew.sh)).
-2. Unzip `Kute-<version>-macos-arm64.zip` and move `Kute.app` to `/Applications`.
+2. Download `Kute-<version>-macos-arm64.zip` from the
+   [latest release](https://github.com/ThinkerDreamer/kute/releases), unzip it and move
+   `Kute.app` to `/Applications`. (`cargo install kute` builds a plain binary instead, which
+   macOS doesn't ask for permissions on its own behalf; build `Kute.app` from a clone with
+   `scripts/macos/make-app.sh` if you'd rather build it yourself.)
 3. Kute isn't notarized by Apple, so macOS blocks it the first time. Open Terminal and run
    `/Applications/Kute.app/Contents/MacOS/kute --version`. When macOS says it can't verify
    the developer, open **System Settings › Privacy & Security**, scroll down to the message

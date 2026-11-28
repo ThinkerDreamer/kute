@@ -60,7 +60,12 @@ before merging, fold review fixups into the commit they fix (`git commit --fixup
 
    On each repository, the tag starts `.github/workflows/release.yml`, which checks that the
    tag matches `Cargo.toml` and that `CHANGELOG.md` has the section, builds the portable
-   Ubuntu 24.04 tarball, and publishes a GitHub release with that section as its notes.
+   Ubuntu 24.04 tarball, and publishes a GitHub release with that section as its notes. A
+   second job then builds `Kute.app` on a macOS runner and adds its zip to the release, signed
+   with the self-signed identity when the repository has the `MACOS_SIGNING_P12` and
+   `MACOS_SIGNING_PASSWORD` secrets ([macos.md](macos.md#building-and-signing-kuteapp)).
+   Give both repositories the same secrets: an ad hoc signature makes macOS ask testers for
+   the permissions again after every update.
 
 6. Publish the crate to crates.io from the tagged commit, with a token from
    <https://crates.io/settings/tokens> (`cargo login` stores it once):

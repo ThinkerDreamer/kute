@@ -181,3 +181,19 @@ that.
 - [x] **CPU transcription used at most 8 threads.** It now uses one thread per physical core,
   and `transcribe.threads` overrides that. Encoding scales almost linearly with cores, and more
   threads than cores is much slower.
+
+## macOS (experimental)
+
+What the Mac version still lacks next to Linux. [macos.md](macos.md) tells testers about the
+first three.
+
+- [ ] **Menu bar icon.** The tray is Linux-only (StatusNotifierItem); macOS needs an
+  `NSStatusItem` on the main thread.
+- [ ] **Notifications with buttons.** Notes go through `osascript` and come from Script Editor;
+  `UNUserNotificationCenter` inside `Kute.app` would give Open and Discard buttons.
+- [ ] **Echo cancellation.** The Linux echo-cancel source has no stand-in yet, so the others'
+  voices reach your track through the speakers. Voice processing on the input unit
+  (`kAUVoiceIOProperty_*`) is a candidate.
+- [ ] **Dialogs.** The tray's text prompts run `kdialog` or `zenity`; the menu bar icon will
+  need a macOS version (`osascript`'s `display dialog` would do).
+- [ ] **Notarization.** Without a paid Apple Developer account, testers click Open Anyway once.

@@ -1,8 +1,9 @@
 # kute
 
-*kute* is [Toki Pona](https://awensona.sunonena.eu/?utm_source=kute) for "listen". kute transcribes your calls on a Linux desktop, locally, and
-can summarize them. Your microphone and the other participants are recorded as separate tracks,
-so the transcript knows who said what without guessing:
+*kute* is [Toki Pona](https://awensona.sunonena.eu/?utm_source=kute) for "listen". kute transcribes your calls on a Linux desktop
+(or, experimentally, a Mac), locally, and can summarize them. Your microphone and the other
+participants are recorded as separate tracks, so the transcript knows who said what without
+guessing:
 
 ```
 # Planning. 2026-10-08 15:00 (42 min, Firefox)
@@ -21,16 +22,16 @@ import recordings made elsewhere. See
 
 ## How it works
 
-- **Calls are detected, not started by hand.** The daemon watches PipeWire. When an app
-  (Jitsi, Zoom, a browser) keeps the mic open for 20 s, it records; 15 s after the call ends,
-  it stops. A website checking your mic for a few seconds leaves nothing behind. A long
-  coworking call becomes one session, split into conversations wherever nobody spoke for
-  5 minutes, and each is transcribed and summarized as soon as it ends.
-- **Local transcription** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your GPU
-  (Vulkan by default, CUDA optional). When the only GPU is integrated, kute uses the CPU, which
-  is often faster there; `kute doctor --bench` measures both. Audio stays on your machine; a
-  remote summarizer, if you configure one, gets the transcript text and the call's details
-  ([Privacy](docs/privacy.md) lists them). Other speech recognizers
+- **Calls are detected, not started by hand.** The daemon watches PipeWire (Core Audio on
+  macOS). When an app (Jitsi, Zoom, a browser) keeps the mic open for 20 s, it records; 15 s
+  after the call ends, it stops. A website checking your mic for a few seconds leaves nothing
+  behind. A long coworking call becomes one session, split into conversations wherever nobody
+  spoke for 5 minutes, and each is transcribed and summarized as soon as it ends.
+- **Local transcription** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your
+  GPU (Vulkan by default, CUDA optional, Metal on a Mac). When the only GPU is integrated, kute
+  uses the CPU, which is often faster there; `kute doctor --bench` measures both. Audio stays on
+  your machine; a remote summarizer, if you configure one, gets the transcript text and the
+  call's details ([Privacy](docs/privacy.md) lists them). Other speech recognizers
   plug in as a helper program (see [Configuration](docs/configuration.md#the-command-backend)).
 - **Silence is skipped before Whisper sees it.** Silero VAD finds the speech, and only those
   chunks are transcribed. That avoids Whisper's hallucinations on silence and keeps hours-long
@@ -51,11 +52,13 @@ import recordings made elsewhere. See
 - [Configuration](docs/configuration.md): every config key, and summarizer examples
 - [Privacy](docs/privacy.md): what leaves your machine, what's stored, how to delete it
 - [Troubleshooting](docs/troubleshooting.md)
+- [macOS](docs/macos.md): the experimental Mac version, and what it can't do yet
 - [Contributing](CONTRIBUTING.md)
 
 ## Requirements
 
-- Linux with PipeWire (the daemon uses `pw-dump` and `pw-record`)
+- Linux with PipeWire (the daemon uses `pw-dump` and `pw-record`), or a Mac with Apple Silicon
+  on macOS 14.2 or later (experimental: see [macOS](docs/macos.md))
 - `ffmpeg` and `ffprobe`
 - Rust 1.89 or newer, `cmake` and `clang`
 - For GPU transcription: Vulkan drivers and headers (`vulkan-headers`, `shaderc`), or CUDA with
@@ -71,7 +74,8 @@ kute doctor                # checks PipeWire, ffmpeg, the GPU backend, models an
 
 A prebuilt binary for Ubuntu 24.04 and systems based on it (such as Linux Mint 22) is attached
 to each [release](https://github.com/ThinkerDreamer/kute/releases), and Nix users can build
-the flake in this repository. See [Installing](docs/install.md) for both.
+the flake in this repository. See [Installing](docs/install.md) for both. On a Mac, install
+`Kute.app` from the release instead, as [macOS](docs/macos.md) describes.
 
 `kute model list` shows the other Whisper models; `kute model download small` fetches one.
 Downloads are checked against known SHA-256 sums, and an interrupted one picks up where it
