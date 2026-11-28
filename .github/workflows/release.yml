@@ -2,7 +2,7 @@ name: Release
 
 # Runs when a v<version> tag is pushed (see docs/releasing.md): checks that the tag matches
 # Cargo.toml, builds the portable Ubuntu 24.04 tarball and publishes a GitHub release whose notes
-# are that version's CHANGELOG.md section.
+# are that version's CHANGELOG.md section, then adds Kute.app for macOS to it.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -54,3 +54,32 @@ jobs:
         with:
           body_path: notes.md
           files: ${{ steps.tarball.outputs.path }}
+
+  # Kute.app for macOS (experimental, docs/macos.md), attached to the same release. Signed with
+  # the self-signed identity when the repository has its secrets, ad hoc otherwise.
+  macos:
+    needs: release
+    runs-on: macos-15
+    env:
+      HAS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Import the signing identity
+        if: env.HAS_SIGNING_IDENTITY == 'true'
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          identity="$(scripts/macos/import-signing-identity.sh)"
+          echo "KUTE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Build Kute.app
+        id: app
+        run: |
+          zip="$(scripts/macos/make-app.sh | tail -n1)"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: ${{ steps.app.outputs.zip }}

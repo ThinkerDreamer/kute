@@ -113,29 +113,13 @@ jobs:
           MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
           MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
         run: |
-          kc="$RUNNER_TEMP/kute.keychain-db"
-          kc_password="$(openssl rand -hex 16)"
-          security create-keychain -p "$kc_password" "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p "$kc_password" "$kc"
-          echo "$MACOS_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/kute.p12"
-          security import "$RUNNER_TEMP/kute.p12" -k "$kc" -P "$MACOS_SIGNING_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_password" "$kc"
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-          # A self-signed certificate signs only once it is trusted for code signing.
-          openssl pkcs12 -in "$RUNNER_TEMP/kute.p12" -nokeys -passin "pass:$MACOS_SIGNING_PASSWORD" \
-            -legacy -out "$RUNNER_TEMP/kute.pem" 2>/dev/null \
-            || openssl pkcs12 -in "$RUNNER_TEMP/kute.p12" -nokeys -passin "pass:$MACOS_SIGNING_PASSWORD" \
-              -out "$RUNNER_TEMP/kute.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
-            -k /Library/Keychains/System.keychain "$RUNNER_TEMP/kute.pem"
-          rm -f "$RUNNER_TEMP/kute.p12" "$RUNNER_TEMP/kute.pem"
-          hash="$(security find-identity -p codesigning "$kc" | awk '/Kute Self-Signed/ { print $2; exit }')"
-          [ -n "$hash" ] || { security find-identity -p codesigning "$kc"; exit 1; }
-          echo "KUTE_SIGN_IDENTITY=$hash" >> "$GITHUB_ENV"
+          identity="$(scripts/macos/import-signing-identity.sh)"
+          echo "KUTE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build Kute.app
         id: app
-        run: echo "zip=$(scripts/macos/make-app.sh | tail -n1)" >> "$GITHUB_OUTPUT"
+        run: |
+          zip="$(scripts/macos/make-app.sh | tail -n1)"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
       - name: Show the signature
         run: codesign -dv --verbose=2 dist/Kute.app 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier"
       - uses: actions/upload-artifact@v7
