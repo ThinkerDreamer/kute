@@ -1,0 +1,95 @@
+# kute's config. Every key is optional: the commented-out lines show the defaults, so
+# uncomment a line and change its value to set it. The daemon reads this file when it
+# starts, so restart it after an edit: `systemctl --user restart kute` on Linux,
+# `launchctl kickstart -k gui/$(id -u)/kute` on macOS.
+#
+# Every key is described in docs/configuration.md:
+# https://github.com/ThinkerDreamer/kute/blob/main/docs/configuration.md
+#
+# Durations are strings such as "20s", "5m" or "1h 30m".
+
+[user]
+# Your name. Summaries use it for the "Me" track.
+# name = ""
+
+[labels]
+# Labels for your microphone and for everyone else (the system audio) in transcripts.
+# me = "Me"
+# others = "Others"
+
+[storage]
+# Where sessions, models and the search index live. Unset: the data folder
+# (~/.local/share/kute on Linux).
+# dir = "~/Calls"
+
+[detect]
+# How long an app must keep the microphone open before kute keeps the recording.
+# min_duration = "20s"
+# How long after the call ends kute keeps recording, in case it comes back.
+# stop_grace = "15s"
+# Silence on both sides that splits a session into separate conversations.
+# conversation_gap = "5m"
+# Apps that never start a recording, by name or binary, ignoring case.
+# ignore_apps = []
+# When set, only these apps start a recording. Unset: every app.
+# allow_apps = ["zoom", "firefox"]
+# Screen and sound recorders (OBS and the like) never start or keep a recording going.
+# ignore_recorders = true
+# A manual recording that a call joins ends with that call.
+# end_manual = true
+
+[capture]
+# Record this microphone instead of the default one: any part of its name.
+# mic = "USB"
+
+[transcribe]
+# "whisper" (built in) or "command" (a helper program, see the docs).
+# backend = "whisper"
+# A name from `kute model list`, or a path to a ggml .bin file.
+# model = "large-v3-turbo"
+# "auto", a code such as "it" to force one language, or several such as "ru,en".
+# language = "auto"
+# Unset: the GPU when it is a discrete one, else the CPU. true or false forces either.
+# gpu = true
+# CPU threads. Unset: one per physical core.
+# threads = 4
+# The "command" backend's program and its arguments.
+# command = ["~/kute-qwen/.venv/bin/python", "~/kute-qwen/kute-qwen3-asr.py"]
+
+[summary]
+# "none" (no summaries), "command", "openai" or "anthropic". See the docs for examples.
+# backend = "none"
+# The notes' language. "auto" uses the transcript's main language.
+# language = "auto"
+# Conversations with fewer words aren't summarized.
+# min_words = 80
+# How long one summary may take.
+# timeout = "10m"
+# The "command" backend's program and its arguments; the prompt goes to its stdin.
+# command = ["claude", "-p"]
+# "openai" and "anthropic" backends: the model, the API's base URL, and the name of the
+# environment variable that holds the API key (never the key itself).
+# model = "qwen3:8b"
+# base_url = "http://localhost:11434/v1"
+# api_key_env = "OPENROUTER_API_KEY"
+# Your own prompt template (Markdown) instead of the built-in one.
+# prompt = "~/.config/kute/prompt.md"
+
+[search]
+# The model for search by meaning: "multilingual-e5-small", "bge-m3", or "none" for
+# keyword search only.
+# model = "@SEARCH_MODEL@"
+
+[processing]
+# Hold transcriptions and summaries until the recording ends.
+# wait_for_recording_end = false
+# Run the work at the lowest CPU and I/O priority.
+# low_priority = false
+
+[notify]
+# The command that opens a summary or session folder; the path is added last.
+# open = ["@OPEN@"]
+
+[tray]
+# Show the tray icon.
+# enabled = true

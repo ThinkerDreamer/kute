@@ -1,6 +1,7 @@
 //! `kute service install` and `kute service uninstall`: the systemd user unit that runs
 //! `kute daemon` at login. On macOS they write a launchd agent instead (`launchd`).
 
+use crate::config::Config;
 use crate::detect::Phase;
 use crate::ipc::{self, Request, Response, Status};
 use anyhow::{Context, Result, bail};
@@ -219,6 +220,9 @@ pub fn plan_restart(active: bool, changed: bool, status: Option<&Status>) -> Res
 pub fn install(force: bool, print: bool) -> Result<()> {
     let argv0 = std::env::args_os().next();
     let spec = UnitSpec::current(argv0.as_deref())?;
+    if !print {
+        write_default_config()?;
+    }
     if cfg!(target_os = "macos") {
         return crate::launchd::install(&spec, force, print);
     }
@@ -274,6 +278,21 @@ pub fn install(force: bool, print: bool) -> Result<()> {
             "a kute daemon is running outside systemd; stop it, then run \
              `systemctl --user start kute`"
         ),
+    }
+    Ok(())
+}
+
+/// Gives the daemon a config file to edit: the defaults, commented out, unless there is one.
+fn write_default_config() -> Result<()> {
+    let path = Config::default_path().context("cannot find your config folder")?;
+    if Config::write_default(&path)? {
+        println!(
+            "wrote a default config to {}; every key in it is commented out, so uncomment \
+             one to change it",
+            path.display()
+        );
+    } else {
+        println!("config: {}", path.display());
     }
     Ok(())
 }

@@ -1,7 +1,8 @@
 # Configuration
 
 kute reads `~/.config/kute/config.toml` (or `$XDG_CONFIG_HOME/kute/config.toml`). The file is
-optional and every key has a default, so you only write the keys you want to change. The daemon
+optional and every key has a default, so you only write the keys you want to change. `kute service install`
+writes one for you if there is none yet, with every key commented out at its default. The daemon
 reads the config when it starts: restart it after an edit (`systemctl --user restart kute`).
 
 `kute --config FILE <command>` uses another file. While the daemon runs, commands such as

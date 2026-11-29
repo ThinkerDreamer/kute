@@ -34,6 +34,8 @@ You need a Mac with Apple Silicon (M1 or later) on macOS 14.2 or later.
 Its log is `~/Library/Logs/kute.log`. Recordings, transcripts and summaries go to
 `~/Library/Application Support/kute/sessions`, and the config file is
 `~/Library/Application Support/kute/config.toml` (see [configuration.md](configuration.md)).
+`kute service install` writes that file with every key commented out at its default if it
+doesn't exist yet.
 
 ## Permissions
 

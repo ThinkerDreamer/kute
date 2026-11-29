@@ -124,7 +124,9 @@ Semantic search uses its own model, set with `search.model` (see
 kute service install
 ```
 
-writes `~/.config/systemd/user/kute.service`, enables it and starts it. The unit runs the `kute`
+writes `~/.config/systemd/user/kute.service`, enables it and starts it. If you have no
+`~/.config/kute/config.toml` yet, it also writes one with every key commented out at its default,
+ready to edit (see [Configuration](configuration.md)); an existing config is never touched. The unit runs the `kute`
 binary you ran it with, by the path you ran it from: `~/.cargo/bin/kute` after `cargo install`,
 `~/.nix-profile/bin/kute` from a Nix profile, a store path from `nix run`. Its `PATH` is
 `~/.local/bin`, `~/.cargo/bin` and the binary's folder, then the `PATH` of the shell you ran the

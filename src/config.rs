@@ -94,6 +94,10 @@ impl Default for TranscribeConfig {
     }
 }
 
+/// The config `kute service install` writes when there is none, with placeholders for the
+/// defaults that depend on the platform or live elsewhere (see `Config::default_text`).
+const DEFAULT_TEXT: &str = include_str!("default-config.toml");
+
 /// The most `transcribe.threads` accepts; whisper.cpp takes the count as an `i32`.
 const MAX_THREADS: usize = 1024;
 
@@ -300,6 +304,33 @@ impl Config {
         Ok(config)
     }
 
+    /// The commented-out config that `write_default` writes: every key with its default.
+    pub fn default_text() -> String {
+        DEFAULT_TEXT
+            .replace("@SEARCH_MODEL@", crate::semantic::model::DEFAULT_MODEL)
+            .replace("@OPEN@", DEFAULT_OPEN)
+    }
+
+    /// Writes `default_text` to `path` unless a file is already there. Returns whether it
+    /// wrote one.
+    pub fn write_default(path: &Path) -> Result<bool> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+        };
+        std::io::Write::write_all(&mut file, Self::default_text().as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
+        Ok(true)
+    }
+
     pub fn data_dir(&self) -> Result<PathBuf> {
         match &self.storage.dir {
             Some(d) => Ok(expand_tilde(d)),
@@ -498,5 +529,68 @@ mod tests {
             Some(&["Jitsi Meet".to_string()][..])
         );
         assert_eq!(c.capture.mic.as_deref(), Some("USB"));
+    }
+
+    #[test]
+    fn default_text_parses_to_the_defaults() {
+        let text = Config::default_text();
+        assert!(!text.contains('@'), "a placeholder is left: {text}");
+        let c = Config::parse(&text).unwrap();
+        assert_eq!(format!("{c:?}"), format!("{:?}", Config::default()));
+    }
+
+    /// Uncommenting every `# key = value` line gives the defaults, except for the keys that
+    /// are unset by default, which show an example instead.
+    #[test]
+    fn default_text_shows_the_defaults() {
+        let uncommented: String = Config::default_text()
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(rest) if is_key_line(rest) => rest,
+                _ => line,
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let c = Config::parse(&uncommented).unwrap();
+        let mut expected = Config::default();
+        expected.storage.dir = Some("~/Calls".into());
+        expected.detect.allow_apps = Some(vec!["zoom".into(), "firefox".into()]);
+        expected.capture.mic = Some("USB".into());
+        expected.transcribe.gpu = Some(true);
+        expected.transcribe.threads = NonZeroUsize::new(4);
+        expected.transcribe.command = vec![
+            "~/kute-qwen/.venv/bin/python".into(),
+            "~/kute-qwen/kute-qwen3-asr.py".into(),
+        ];
+        expected.summary.command = vec!["claude".into(), "-p".into()];
+        expected.summary.model = Some("qwen3:8b".into());
+        expected.summary.base_url = Some("http://localhost:11434/v1".into());
+        expected.summary.api_key_env = Some("OPENROUTER_API_KEY".into());
+        expected.summary.prompt = Some("~/.config/kute/prompt.md".into());
+        assert_eq!(format!("{c:?}"), format!("{expected:?}"));
+    }
+
+    /// Whether `line` starts with `key = `.
+    fn is_key_line(line: &str) -> bool {
+        line.split_once(" = ").is_some_and(|(k, _)| {
+            !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+        })
+    }
+
+    #[test]
+    fn write_default_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kute").join("config.toml");
+        assert!(Config::write_default(&path).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            Config::default_text()
+        );
+        std::fs::write(&path, "[user]\nname = \"Alex\"\n").unwrap();
+        assert!(!Config::write_default(&path).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[user]\nname = \"Alex\"\n"
+        );
     }
 }
