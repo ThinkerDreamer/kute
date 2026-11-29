@@ -1715,7 +1715,7 @@ dependencies = [
 
 [[package]]
 name = "kute"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "block2",
