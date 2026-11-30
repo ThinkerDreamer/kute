@@ -31,6 +31,7 @@ Durations are written as strings such as `"20s"`, `"5m"` or `"1h 30m"`.
 | Key | Default | |
 |---|---|---|
 | `dir` | `$XDG_DATA_HOME/kute`, normally `~/.local/share/kute` | Where sessions, models and the search index live. `~` is expanded. kute makes this folder readable only by you (mode 0700). |
+| `keep_wav` | `false` | Keep each session's uncompressed WAV recordings (`me.wav`, `others.wav`) next to the `opus` files. By default kute deletes them once the `opus` files are written and checked. A WAV takes about 115 MB per hour per track. |
 
 ## `[detect]`
 

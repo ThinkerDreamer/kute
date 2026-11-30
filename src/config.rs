@@ -52,6 +52,8 @@ impl Default for Labels {
 #[serde(default)]
 pub struct StorageConfig {
     pub dir: Option<PathBuf>,
+    /// Keep each track's WAV after it is compressed to Opus, instead of deleting it.
+    pub keep_wav: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -529,6 +531,13 @@ mod tests {
             Some(&["Jitsi Meet".to_string()][..])
         );
         assert_eq!(c.capture.mic.as_deref(), Some("USB"));
+    }
+
+    #[test]
+    fn keep_wav_parses_and_defaults_off() {
+        assert!(!Config::default().storage.keep_wav);
+        let c = Config::parse("[storage]\nkeep_wav = true\n").unwrap();
+        assert!(c.storage.keep_wav);
     }
 
     #[test]

@@ -372,7 +372,7 @@ impl Pipeline<'_> {
             return Ok(());
         }
         note(self.quiet, &format!("{}: compressing audio", meta.id));
-        let result = compress_tracks(session);
+        let result = compress_tracks(session, self.config.storage.keep_wav);
         *meta = session.update_meta(|m| match &result {
             Ok(()) => {
                 m.compression.stage = CompressionStage::Done;
@@ -403,8 +403,9 @@ fn save_conversation(session: &Session, meta: &Meta, n: u32) -> Result<Meta> {
     })
 }
 
-/// Encodes both WAVs to Opus and checks durations; deletes the WAVs only when both passed.
-fn compress_tracks(session: &Session) -> Result<()> {
+/// Encodes both WAVs to Opus and checks durations; deletes the WAVs only when both passed,
+/// and never when `keep_wav` is set.
+fn compress_tracks(session: &Session, keep_wav: bool) -> Result<()> {
     for track in Track::BOTH {
         let wav = session.wav_path(track);
         if !wav.is_file() {
@@ -422,6 +423,9 @@ fn compress_tracks(session: &Session) -> Result<()> {
             );
         }
         fs::rename(&tmp, session.opus_path(track))?;
+    }
+    if keep_wav {
+        return Ok(());
     }
     for track in Track::BOTH {
         let wav = session.wav_path(track);
@@ -806,6 +810,22 @@ mod tests {
         }
         assert_eq!(f.index.search("level", 10).unwrap().len(), 2);
         assert_eq!(f.index.search("fine", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn keep_wav_keeps_the_wavs_beside_the_opus() {
+        let mut f = fixture(2.0, 2.0, 2_000);
+        f.config.storage.keep_wav = true;
+        let mut asr = FakeProvider::new();
+        let report = pipeline(&f, &mut asr, None).process(&f.session).unwrap();
+        assert!(report.compressed, "{:?}", report.compression_error);
+        let meta = f.session.load_meta().unwrap();
+        assert_eq!(meta.compression.stage, CompressionStage::Done);
+        assert_eq!(meta.state, SessionState::Done);
+        for t in Track::BOTH {
+            assert!(f.session.wav_path(t).is_file());
+            assert!(f.session.opus_path(t).is_file());
+        }
     }
 
     #[test]

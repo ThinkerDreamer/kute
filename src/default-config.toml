@@ -21,6 +21,8 @@
 # Where sessions, models and the search index live. Unset: the data folder
 # (~/.local/share/kute on Linux).
 # dir = "~/Calls"
+# Keep the uncompressed WAV recordings next to the Opus files instead of deleting them.
+# keep_wav = false
 
 [detect]
 # How long an app must keep the microphone open before kute keeps the recording.

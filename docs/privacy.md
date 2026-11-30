@@ -57,7 +57,7 @@ The tray icons are written to `~/.local/share/kute/icons` and
 `~/.local/share/icons/hicolor/scalable/apps`; they hold nothing about your calls.
 
 While a call is being recorded and processed, the audio is kept as WAV and compressed to the
-`opus` format afterwards.
+`opus` format afterwards. The WAVs are then deleted, unless `storage.keep_wav` is set.
 
 ## Deleting recordings
 
