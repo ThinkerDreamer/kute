@@ -79,8 +79,8 @@ you want, `~/Library/Application Support/kute` (your recordings).
 ## Building and signing Kute.app
 
 `scripts/macos/make-app.sh` builds `dist/Kute.app` and zips it, on a Mac with Rust and
-Xcode's command line tools. The macOS CI job does the same and uploads the zip
-as a build artifact.
+Xcode's command line tools. The macOS CI job, which runs only when started by hand (*Run
+workflow* on the CI workflow), does the same and uploads the zip as a build artifact.
 
 macOS ties Kute's permissions to its signature. Signed ad hoc (the default), every build is a
 new app to macOS, which asks for the permissions again after each update. A self-signed

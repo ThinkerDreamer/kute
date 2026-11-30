@@ -16,7 +16,8 @@ before merging, fold review fixups into the commit they fix (`git commit --fixup
 
 ## Cutting a release
 
-1. Make sure everything meant for the release is merged and CI on `main` is green.
+1. Make sure everything meant for the release is merged, then run the CI workflow on `main` by
+   hand (*Run workflow*), which also builds macOS, and wait for it to pass.
 
 2. Ask git-cliff for the next version. It reads the commits since the last tag: a `feat` (or
    anything breaking) bumps the minor version, otherwise the patch.

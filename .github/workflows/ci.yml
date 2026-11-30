@@ -1,9 +1,14 @@
 name: CI
 
+# On a private repository Actions minutes cost money, and macOS minutes count ten times. PRs
+# merge by rebase and fast-forward, and only once CI passed on a head that is up to date with
+# main, so main ends up on a commit its PR already tested: no run on push. A weekly run keeps
+# main's build cache warm for PRs, and "Run workflow" starts one by hand.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
 
 env:
   CARGO_TERM_COLOR: always
@@ -90,13 +95,15 @@ jobs:
       - run: cargo build --all-targets
 
   # One job for everything macOS: private repositories get few free macOS minutes, so this
-  # boots a single standard runner, and a newer push to the same PR cancels a running one.
+  # boots a single standard runner, and a newer run on the same branch cancels a running one.
   # Kute.app for testers comes out at the end: download it from the run's artifacts. It is
   # signed with the self-signed identity from scripts/macos/make-signing-identity.sh when the
   # repository has its secrets, so macOS keeps Kute's permissions across builds; ad hoc
   # otherwise.
+  # Only by hand ("Run workflow"): the release workflow builds Kute.app for every tag.
   macos:
     name: macOS (Metal) and Kute.app
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 45
     concurrency:
