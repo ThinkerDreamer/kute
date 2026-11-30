@@ -64,7 +64,7 @@ kute always records the default output's monitor as the "Others" track.
 |---|---|---|
 | `backend` | `"whisper"` | `whisper` (built in) or `command`: a helper program such as the [Qwen3-ASR helper](../contrib/qwen3-asr/README.md). |
 | `command` | | `command` backend: the program and its arguments. A leading `~` in any of them is expanded. |
-| `model` | `"large-v3-turbo"` | `whisper` backend: a name from `kute model list`, or a path to a ggml `.bin` file. |
+| `model` | `"large-v3-turbo"` | `whisper` backend: a name from `kute model list`, or a path to a ggml `.bin` file. When it is not downloaded but another model is, `kute doctor` offers to switch to that one. |
 | `language` | `"auto"` | `"auto"` detects the language of each speech chunk, so mixed-language calls work. Set a code such as `"it"` to force one, or several such as `"ru,en"` to detect only among those. A session's own setting (`kute language`, for both tracks or one) wins. |
 | `gpu` | unset | `whisper` backend: unset, kute transcribes on a discrete GPU and on the CPU when the only GPU is integrated, which is often slower than a desktop CPU. `true` or `false` forces the GPU or the CPU. `kute doctor --bench` measures which is faster and can set it. |
 | `threads` | unset | `whisper` backend: CPU threads. Unset, one per physical core. Set a lower number to leave cores free while kute transcribes; more threads than cores is much slower. |

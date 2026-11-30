@@ -348,6 +348,40 @@ impl Config {
 }
 
 /// Expands a leading `~` to the home directory.
+/// Sets `[transcribe] <key>` in the config file, keeping its comments and layout, and creates
+/// the file when there is none.
+pub fn write_transcribe_setting(
+    path: &Path,
+    key: &str,
+    value: impl Into<toml_edit::Value>,
+) -> Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let updated = set_transcribe_key(&text, key, value)
+        .with_context(|| format!("editing {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    crate::store::write_atomic(path, updated.as_bytes())
+}
+
+fn set_transcribe_key(text: &str, key: &str, value: impl Into<toml_edit::Value>) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    let table = doc
+        .entry("transcribe")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()
+        .context("`transcribe` is not a table")?;
+    table.insert(key, toml_edit::value(value));
+    let updated = doc.to_string();
+    // Never leave behind a config that kute can't read.
+    Config::parse(&updated)?;
+    Ok(updated)
+}
+
 pub fn expand_tilde(p: &Path) -> PathBuf {
     if let Ok(rest) = p.strip_prefix("~")
         && let Some(home) = dirs::home_dir()
@@ -360,6 +394,60 @@ pub fn expand_tilde(p: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_transcribe_key_keeps_comments_and_other_keys() {
+        let text = "# my config\n[transcribe]\nmodel = \"small\" # fast\ngpu = true\n\n\
+                    [summary]\nbackend = \"none\"\n";
+        let out = set_transcribe_key(text, "gpu", false).unwrap();
+        assert_eq!(
+            out,
+            "# my config\n[transcribe]\nmodel = \"small\" # fast\ngpu = false\n\n\
+             [summary]\nbackend = \"none\"\n"
+        );
+    }
+
+    #[test]
+    fn set_transcribe_key_adds_the_key_and_the_table() {
+        let out = set_transcribe_key("[transcribe]\nmodel = \"small\"\n", "gpu", false).unwrap();
+        assert_eq!(Config::parse(&out).unwrap().transcribe.gpu, Some(false));
+        assert_eq!(Config::parse(&out).unwrap().transcribe.model, "small");
+
+        let out = set_transcribe_key("[user]\nname = \"Alex\"\n", "gpu", false).unwrap();
+        let config = Config::parse(&out).unwrap();
+        assert_eq!(config.transcribe.gpu, Some(false));
+        assert_eq!(config.user.name, "Alex");
+
+        let out = set_transcribe_key("", "gpu", true).unwrap();
+        assert_eq!(Config::parse(&out).unwrap().transcribe.gpu, Some(true));
+    }
+
+    #[test]
+    fn set_transcribe_key_works_on_an_inline_table() {
+        let out = set_transcribe_key("transcribe = { model = \"small\" }\n", "gpu", false).unwrap();
+        let config = Config::parse(&out).unwrap();
+        assert_eq!(config.transcribe.gpu, Some(false));
+        assert_eq!(config.transcribe.model, "small");
+    }
+
+    #[test]
+    fn write_transcribe_setting_creates_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kute").join("config.toml");
+        write_transcribe_setting(&path, "gpu", false).unwrap();
+        let config = Config::load(Some(&path)).unwrap();
+        assert_eq!(config.transcribe.gpu, Some(false));
+    }
+
+    #[test]
+    fn set_transcribe_key_sets_a_string() {
+        let out = set_transcribe_key("[transcribe]\ngpu = true\n", "model", "small").unwrap();
+        assert_eq!(out, "[transcribe]\ngpu = true\nmodel = \"small\"\n");
+        assert!(
+            set_transcribe_key("", "model", 3).is_err(),
+            "kute can't read the result"
+        );
+    }
 
     #[test]
     fn empty_file_gives_defaults() {

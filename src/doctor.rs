@@ -3,7 +3,8 @@
 //! It works without a valid config (that is one of the things it checks), and checks
 //! programs on both the shell's `PATH` and the `PATH` the installed service runs with.
 
-use crate::config::{Config, SummaryBackend, TranscribeBackend, expand_tilde};
+use crate::bench;
+use crate::config::{self, Config, SummaryBackend, TranscribeBackend, expand_tilde};
 use crate::gpu;
 use crate::ipc::{self, Request, Response};
 use crate::models;
@@ -14,6 +15,7 @@ use crate::summarize::{anthropic, openai};
 use anyhow::Result;
 use std::ffi::OsStr;
 use std::fmt;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -65,6 +67,7 @@ impl fmt::Display for Check {
 /// Runs every check, prints them, and fails when one failed.
 pub fn run(config_path: Option<&Path>) -> Result<()> {
     let mut checks = Vec::new();
+    let mut config_loaded = true;
     let config = match Config::load(config_path) {
         Ok(config) => {
             let shown = config_path
@@ -82,6 +85,7 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
             config
         }
         Err(e) => {
+            config_loaded = false;
             checks.push(Check::fail(
                 "config",
                 format!("{e:#}; the checks below use the defaults"),
@@ -120,7 +124,12 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
     checks.extend(macos_permissions());
     flush(&mut checks);
     checks.push(gpu(&config));
+    // Before the models, whose check may ask a question.
+    flush(&mut checks);
     checks.extend(model_checks(&config, &shell_path, service_path.as_deref()));
+    if config_loaded {
+        offer_downloaded_model(&mut checks, &config, config_path);
+    }
     flush(&mut checks);
     checks.extend(summarizer(&config, &shell_path, service_path.as_deref()));
     if let Ok(dir) = config.data_dir() {
@@ -536,6 +545,98 @@ pub fn model_checks_in(models_dir: &Path, model: &str) -> Vec<Check> {
         )
     };
     vec![whisper, vad]
+}
+
+/// When the configured Whisper model is missing but others are downloaded, asks whether to
+/// set `transcribe.model` to one of them, and reports the switch in place of the failure.
+fn offer_downloaded_model(checks: &mut [Check], config: &Config, config_path: Option<&Path>) {
+    let what = "Whisper model";
+    if config.transcribe.backend != TranscribeBackend::Whisper || !std::io::stdin().is_terminal() {
+        return;
+    }
+    let Some(check) = checks
+        .iter_mut()
+        .find(|c| c.what == what && c.level == Level::Fail)
+    else {
+        return;
+    };
+    let Ok(models_dir) = config.data_dir().map(|d| d.join("models")) else {
+        return;
+    };
+    let downloaded = models::downloaded_whispers(&models_dir);
+    let Ok(path) = bench::config_path(config_path) else {
+        return;
+    };
+    let question = match downloaded.as_slice() {
+        [] => return,
+        [one] => format!(
+            "The Whisper model {} is not downloaded, but {} is. Set transcribe.model = \"{}\" \
+             in {}? [y/N] ",
+            config.transcribe.model,
+            one.name,
+            one.name,
+            path.display()
+        ),
+        many => {
+            let list: Vec<_> = many
+                .iter()
+                .enumerate()
+                .map(|(i, m)| format!("  {}) {}", i + 1, m.name))
+                .collect();
+            format!(
+                "The Whisper model {} is not downloaded, but these are:\n{}\n\
+                 Set transcribe.model in {} to which one? [1-{}, Enter to skip] ",
+                config.transcribe.model,
+                list.join("\n"),
+                path.display(),
+                many.len()
+            )
+        }
+    };
+    let answer = match bench::read_answer(&question) {
+        Ok(answer) => answer,
+        Err(e) => return eprintln!("kute: reading the answer: {e:#}"),
+    };
+    let Some(model) = pick_model(&answer, &downloaded) else {
+        return;
+    };
+    if let Err(e) = config::write_transcribe_setting(&path, "model", model.name) {
+        check.detail = format!("{}; setting transcribe.model failed: {e:#}", check.detail);
+        return;
+    }
+    let mut detail = format!(
+        "{} ({}); set transcribe.model = \"{}\" in {}; `kute process --all` transcribes calls \
+         that waited for a model",
+        model.name,
+        models::path_for(&models_dir, model).display(),
+        model.name,
+        path.display()
+    );
+    if bench::daemon_running() {
+        detail.push_str("; the daemon reads the config at start, so restart it");
+        if cfg!(target_os = "linux") {
+            detail.push_str(" (`systemctl --user restart kute`)");
+        }
+        detail.push_str(" once no call is being recorded");
+    }
+    *check = Check::ok(what, detail);
+}
+
+/// The model an answer to [`offer_downloaded_model`] picks: yes for a single model, its number
+/// for one of several.
+fn pick_model(
+    answer: &str,
+    downloaded: &[&'static models::ModelInfo],
+) -> Option<&'static models::ModelInfo> {
+    let answer = answer.trim();
+    match downloaded {
+        [one] => matches!(answer, "y" | "Y" | "yes" | "Yes").then_some(*one),
+        many => answer
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| many.get(n.checked_sub(1)?))
+            .copied(),
+    }
 }
 
 /// Semantic search is optional: a missing model only warns, keyword search still works.
@@ -956,6 +1057,25 @@ mod tests {
         assert_eq!(checks[0].level, Level::Fail);
         assert!(checks[0].detail.contains("kute model download"));
         assert_eq!(checks[1].level, Level::Fail);
+    }
+
+    #[test]
+    fn the_answer_picks_a_downloaded_model() {
+        let tiny = models::find_whisper("tiny").unwrap();
+        let small = models::find_whisper("small").unwrap();
+        assert_eq!(pick_model("y\n", &[tiny]).map(|m| m.name), Some("tiny"));
+        assert!(pick_model("\n", &[tiny]).is_none());
+        assert!(
+            pick_model("1", &[tiny]).is_none(),
+            "one model is a yes/no question"
+        );
+        assert_eq!(
+            pick_model("2\n", &[tiny, small]).map(|m| m.name),
+            Some("small")
+        );
+        for skip in ["", "0", "3", "y"] {
+            assert!(pick_model(skip, &[tiny, small]).is_none(), "{skip:?}");
+        }
     }
 
     #[test]

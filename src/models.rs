@@ -104,9 +104,40 @@ pub fn resolve_whisper(models_dir: &Path, model: &str) -> Result<(PathBuf, Strin
     };
     let path = path_for(models_dir, info);
     if !path.is_file() {
-        bail!("the Whisper model {model} is not downloaded yet; run `kute model download {model}`");
+        bail!("{}", missing_whisper(models_dir, model));
     }
     Ok((path, model.to_string()))
+}
+
+/// The known Whisper models that are in `models_dir`, smallest first.
+pub fn downloaded_whispers(models_dir: &Path) -> Vec<&'static ModelInfo> {
+    WHISPER_MODELS
+        .iter()
+        .filter(|m| path_for(models_dir, m).is_file())
+        .collect()
+}
+
+/// Why the configured `model` can't be used, pointing at any other model that is already
+/// downloaded before the download of `model` itself.
+fn missing_whisper(models_dir: &Path, model: &str) -> String {
+    let download = format!("run `kute model download {model}`");
+    let names: Vec<_> = downloaded_whispers(models_dir)
+        .into_iter()
+        .map(|m| m.name)
+        .collect();
+    match names.as_slice() {
+        [] => format!("the Whisper model {model} is not downloaded yet; {download}"),
+        [name] => format!(
+            "the Whisper model {model} is not downloaded, but {name} is: set \
+             transcribe.model = \"{name}\" in the config to use it (`kute doctor` offers to), \
+             or {download}"
+        ),
+        _ => format!(
+            "the Whisper model {model} is not downloaded, but {} are: set transcribe.model to \
+             one of them in the config (`kute doctor` offers to), or {download}",
+            names.join(", ")
+        ),
+    }
 }
 
 pub fn resolve_vad(models_dir: &Path) -> Result<PathBuf> {
@@ -364,6 +395,23 @@ mod tests {
             (path, name.as_str()),
             (tmp.path().join("ggml-tiny.bin"), "tiny")
         );
+
+        // Another model on disk is offered before the download.
+        let err = format!(
+            "{:#}",
+            resolve_whisper(tmp.path(), "large-v3-turbo").unwrap_err()
+        );
+        assert!(err.contains("but tiny is"), "{err}");
+        assert!(err.contains("transcribe.model = \"tiny\""), "{err}");
+        assert!(err.contains("kute model download large-v3-turbo"), "{err}");
+        std::fs::write(tmp.path().join("ggml-small.bin"), b"x").unwrap();
+        // A leftover partial download is not a model.
+        std::fs::write(tmp.path().join("ggml-medium.bin.part"), b"x").unwrap();
+        let err = format!(
+            "{:#}",
+            resolve_whisper(tmp.path(), "large-v3-turbo").unwrap_err()
+        );
+        assert!(err.contains("but tiny, small are"), "{err}");
 
         let custom = tmp.path().join("my-finetune.bin");
         std::fs::write(&custom, b"x").unwrap();

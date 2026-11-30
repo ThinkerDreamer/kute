@@ -5,11 +5,10 @@
 //! when it finds no usable GPU, so the only way to know is to measure.
 
 use crate::audio;
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::gpu;
 use crate::ipc::{self, Request, Response};
 use crate::models;
-use crate::store::write_atomic;
 use crate::transcribe::Transcriber;
 use crate::transcribe::whisper::{self, WhisperTranscriber};
 use anyhow::{Context, Result, bail};
@@ -134,7 +133,7 @@ pub fn run(opts: Options) -> Result<()> {
         );
         return Ok(());
     }
-    write_gpu_setting(&path, use_gpu)?;
+    config::write_transcribe_setting(&path, "gpu", use_gpu)?;
     println!("Set transcribe.gpu = {use_gpu} in {}.", path.display());
     if daemon_running() {
         println!(
@@ -164,7 +163,7 @@ fn daemon_status() -> Option<Response> {
     ipc::request(&path, &Request::Status).ok().flatten()
 }
 
-fn daemon_running() -> bool {
+pub(crate) fn daemon_running() -> bool {
     daemon_status().is_some()
 }
 
@@ -242,7 +241,7 @@ fn single_language(setting: &str) -> Option<String> {
     languages.pop()
 }
 
-fn config_path(explicit: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn config_path(explicit: Option<&Path>) -> Result<PathBuf> {
     match explicit {
         Some(p) => Ok(p.to_path_buf()),
         None => Config::default_path().context("no config folder (is HOME set?)"),
@@ -250,40 +249,17 @@ fn config_path(explicit: Option<&Path>) -> Result<PathBuf> {
 }
 
 fn ask(question: &str) -> Result<bool> {
+    let answer = read_answer(question)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+}
+
+/// Prints `question` and reads one line from the terminal.
+pub(crate) fn read_answer(question: &str) -> Result<String> {
     print!("{question}");
     std::io::stdout().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
-    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
-}
-
-/// Sets `[transcribe] gpu` in the config file, keeping its comments and layout, and creates
-/// the file when there is none.
-pub fn write_gpu_setting(path: &Path, gpu: bool) -> Result<()> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
-    let updated = set_gpu(&text, gpu).with_context(|| format!("editing {}", path.display()))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    write_atomic(path, updated.as_bytes())
-}
-
-fn set_gpu(text: &str, gpu: bool) -> Result<String> {
-    let mut doc: toml_edit::DocumentMut = text.parse()?;
-    let table = doc
-        .entry("transcribe")
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
-        .context("`transcribe` is not a table")?;
-    table.insert("gpu", toml_edit::value(gpu));
-    let updated = doc.to_string();
-    // Never leave behind a config that kute can't read.
-    Config::parse(&updated)?;
-    Ok(updated)
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -299,50 +275,6 @@ mod tests {
             "5% faster is not enough for the CPU"
         );
         assert!(!pick_gpu(ms(1000), ms(800)));
-    }
-
-    #[test]
-    fn set_gpu_keeps_comments_and_other_keys() {
-        let text = "# my config\n[transcribe]\nmodel = \"small\" # fast\ngpu = true\n\n\
-                    [summary]\nbackend = \"none\"\n";
-        let out = set_gpu(text, false).unwrap();
-        assert_eq!(
-            out,
-            "# my config\n[transcribe]\nmodel = \"small\" # fast\ngpu = false\n\n\
-             [summary]\nbackend = \"none\"\n"
-        );
-    }
-
-    #[test]
-    fn set_gpu_adds_the_key_and_the_table() {
-        let out = set_gpu("[transcribe]\nmodel = \"small\"\n", false).unwrap();
-        assert_eq!(Config::parse(&out).unwrap().transcribe.gpu, Some(false));
-        assert_eq!(Config::parse(&out).unwrap().transcribe.model, "small");
-
-        let out = set_gpu("[user]\nname = \"Alex\"\n", false).unwrap();
-        let config = Config::parse(&out).unwrap();
-        assert_eq!(config.transcribe.gpu, Some(false));
-        assert_eq!(config.user.name, "Alex");
-
-        let out = set_gpu("", true).unwrap();
-        assert_eq!(Config::parse(&out).unwrap().transcribe.gpu, Some(true));
-    }
-
-    #[test]
-    fn set_gpu_works_on_an_inline_table() {
-        let out = set_gpu("transcribe = { model = \"small\" }\n", false).unwrap();
-        let config = Config::parse(&out).unwrap();
-        assert_eq!(config.transcribe.gpu, Some(false));
-        assert_eq!(config.transcribe.model, "small");
-    }
-
-    #[test]
-    fn write_gpu_setting_creates_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kute").join("config.toml");
-        write_gpu_setting(&path, false).unwrap();
-        let config = Config::load(Some(&path)).unwrap();
-        assert_eq!(config.transcribe.gpu, Some(false));
     }
 
     #[test]
