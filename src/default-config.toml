@@ -76,6 +76,9 @@
 # api_key_env = "OPENROUTER_API_KEY"
 # Your own prompt template (Markdown) instead of the built-in one.
 # prompt = "~/.config/kute/prompt.md"
+# Notes for every summary, like a session's own notes (`kute notes`): names the transcript
+# gets wrong, who people are, how to write the notes. Use ''' ... ''' for several lines.
+# notes = "The transcript often writes Jordan as Jordon."
 
 [search]
 # The model for search by meaning: "multilingual-e5-small", "bge-m3", or "none" for

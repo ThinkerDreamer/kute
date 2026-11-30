@@ -149,6 +149,9 @@ kute notes last --clear
 kute summarize last         # summarize again with them
 ```
 
+Notes for every call, such as a name the transcript keeps getting wrong, go in the config
+as [`summary.notes`](docs/configuration.md#summary).
+
 To summarize the calls recorded before a summarizer was set up, or after one failed, run
 `kute summarize --all`: it summarizes every conversation that has no summary yet. `kute process
 --all` likewise finishes every session with work left. `kute delete <id>...` deletes sessions

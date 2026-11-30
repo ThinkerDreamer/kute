@@ -20,6 +20,9 @@ pub struct PromptContext<'a> {
     pub time_range: String,
     pub app: String,
     pub title: Option<&'a str>,
+    /// `summary.notes` from the config, for every summary.
+    pub standing_notes: &'a str,
+    /// The session's own notes (`kute notes`).
     pub notes: Option<&'a str>,
     pub user_name: &'a str,
     pub me_label: &'a str,
@@ -47,7 +50,14 @@ pub fn build_prompt(template: &str, ctx: &PromptContext, transcript: &str) -> St
         ctx.me_label, ctx.others_label
     ));
     p.push_str(&format!("- {}\n", language_instruction(ctx.language)));
-    if let Some(notes) = ctx.notes.map(str::trim).filter(|n| !n.is_empty()) {
+    let notes: Vec<&str> = [Some(ctx.standing_notes), ctx.notes]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if !notes.is_empty() {
+        let notes = notes.join("\n\n");
         p.push_str(&format!(
             "\n## Notes from {who}\n\nFollow them: they can say who the speakers are, what to focus on, or how to write the notes (tone, level of detail).\n\n{notes}\n"
         ));
@@ -156,6 +166,7 @@ mod tests {
             time_range: "09:40 to 09:54".into(),
             app: "firefox".into(),
             title: Some("Sync"),
+            standing_notes: "",
             notes: None,
             user_name: user,
             me_label: "Me",
@@ -187,6 +198,22 @@ mod tests {
 
         c.notes = Some("  \n");
         assert!(!build_prompt("Do notes.", &c, "x").contains("## Notes"));
+    }
+
+    #[test]
+    fn config_notes_come_before_session_notes() {
+        let mut c = ctx("Alex", "en");
+        c.standing_notes = "  The transcript often writes Jordan as Jordon.\n";
+        let p = build_prompt("Do notes.", &c, "x");
+        assert!(p.contains(
+            "level of detail).\n\nThe transcript often writes Jordan as Jordon.\n\n## Transcript\n"
+        ), "{p}");
+
+        c.notes = Some("Sam is on the backend.");
+        let p = build_prompt("Do notes.", &c, "x");
+        assert!(p.contains(
+            "level of detail).\n\nThe transcript often writes Jordan as Jordon.\n\nSam is on the backend.\n\n## Transcript\n"
+        ), "{p}");
     }
 
     #[test]

@@ -121,6 +121,9 @@ pub struct SummaryConfig {
     pub language: String,
     pub min_words: usize,
     pub prompt: Option<PathBuf>,
+    /// Notes for every summary, before a session's own (`kute notes`): names the
+    /// transcript gets wrong, who people are, how to write the notes.
+    pub notes: String,
     pub command: Vec<String>,
     pub timeout: SignedDuration,
     pub base_url: Option<String>,
@@ -135,6 +138,7 @@ impl Default for SummaryConfig {
             language: "auto".into(),
             min_words: 80,
             prompt: None,
+            notes: String::new(),
             command: Vec::new(),
             timeout: SignedDuration::from_secs(600),
             base_url: None,
@@ -576,6 +580,7 @@ mod tests {
         expected.summary.base_url = Some("http://localhost:11434/v1".into());
         expected.summary.api_key_env = Some("OPENROUTER_API_KEY".into());
         expected.summary.prompt = Some("~/.config/kute/prompt.md".into());
+        expected.summary.notes = "The transcript often writes Jordan as Jordon.".into();
         assert_eq!(format!("{c:?}"), format!("{expected:?}"));
     }
 

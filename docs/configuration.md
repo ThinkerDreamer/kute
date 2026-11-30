@@ -103,14 +103,15 @@ transcripts: `kute summarize --all` then summarizes every conversation that has 
 | `language` | `"auto"` | Language of the notes. `"auto"` uses the transcript's main language. |
 | `min_words` | `80` | Conversations with fewer words aren't summarized. |
 | `prompt` | built in | Path to your own prompt template (Markdown). See [the default](../src/summarize/prompt.md). |
+| `notes` | `""` | Notes for every summary, like a session's own notes (`kute notes`), which come after them: names the transcript keeps getting wrong, who people are, how to write the notes. |
 | `timeout` | `"10m"` | How long one summary may take. |
 | `command` | | `command` backend: the program and its arguments. A leading `~` in any of them is expanded. |
 | `base_url` | see below | `openai` and `anthropic` backends: the API's base URL. |
 | `model` | see below | `openai` (required) and `anthropic` backends: the model name. |
 | `api_key_env` | see below | The name of the environment variable that holds the API key. Never put the key itself in the config. |
 
-kute appends a context block (date, time, app, title, who "Me" is, the language to write in), the
-session's notes if it has any (`kute notes`), and the transcript to the prompt template, so a custom template only needs the instructions.
+kute appends a context block (date, time, app, title, who "Me" is, the language to write in), your
+`notes` and the session's own (`kute notes`), and the transcript to the prompt template, so a custom template only needs the instructions.
 
 ### `command`: any program
 
