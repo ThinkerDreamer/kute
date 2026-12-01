@@ -174,12 +174,10 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        // Poll briefly: the killed grandchild may linger as a zombie until init reaps it.
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while process_alive(pid) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(!process_alive(pid), "grandchild {pid} survived");
+        assert!(
+            crate::testing::gone_within(pid, Duration::from_secs(10)),
+            "grandchild {pid} survived"
+        );
     }
 
     #[test]
@@ -202,17 +200,6 @@ mod tests {
         }
         assert!(result.is_err());
         assert!(elapsed < Duration::from_secs(3), "blocked for {elapsed:?}");
-    }
-
-    /// Alive means present in /proc and not a zombie.
-    fn process_alive(pid: i32) -> bool {
-        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            // The state letter follows the parenthesised command name.
-            Ok(stat) => stat
-                .rsplit_once(')')
-                .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z')),
-            Err(_) => false,
-        }
     }
 
     #[test]

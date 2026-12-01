@@ -360,16 +360,6 @@ while True:
         vec![interpreter.into(), path.to_string_lossy().into_owned()]
     }
 
-    /// Whether `pid` is running: not gone, and not a zombie nobody has reaped yet.
-    fn running(pid: i32) -> bool {
-        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(stat) => stat
-                .rsplit_once(')')
-                .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z')),
-            Err(_) => false,
-        }
-    }
-
     fn have_python() -> bool {
         Command::new("python3")
             .arg("--version")
@@ -449,15 +439,10 @@ while True:
             .parse()
             .unwrap();
         drop(t);
-        let mut gone = false;
-        for _ in 0..50 {
-            if !running(pid) {
-                gone = true;
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        assert!(gone, "the helper's child {pid} is still running");
+        assert!(
+            crate::testing::gone_within(pid, Duration::from_secs(10)),
+            "the helper's child {pid} is still running"
+        );
     }
 
     #[test]

@@ -135,3 +135,29 @@ impl crate::notify::Notifier for RecordingNotifier {
         self.withdrawn.lock().unwrap().push(key.to_string());
     }
 }
+
+/// Whether process `pid` stops running within `limit`: its `/proc` entry is gone, or it is a
+/// zombie nobody has reaped yet. Polls, so a busy machine that is slow to tear the process
+/// down still passes, and a read that fails for another reason (out of file descriptors, say)
+/// counts as "still running" rather than "gone".
+pub fn gone_within(pid: i32, limit: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => {
+                let zombie = stat
+                    .rsplit_once(')')
+                    .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
+                if zombie {
+                    return true;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
