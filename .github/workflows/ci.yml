@@ -11,20 +11,30 @@ env:
   # runner picks up the next job, and a CPU without the same extensions dies with SIGILL.
   GGML_NATIVE: "OFF"
 
+# Jobs never push, so their token only needs to read the repository.
+permissions:
+  contents: read
+
 jobs:
+  # The repository variable LINUX_RUNNER, when set, sends this job and `vulkan` to a
+  # self-hosted runner with that label; without it they run on GitHub's Ubuntu runners. A
+  # self-hosted runner has the build packages installed and keeps its build folder between
+  # jobs (CARGO_TARGET_DIR in its .env), so the package and cache steps only run on GitHub's.
   test:
     name: fmt, clippy, tests (CPU)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           # whisper-rs-sys doesn't rebuild when GGML_NATIVE changes, so bump this to drop old builds.
           prefix-key: v1-portable
       - name: Install ffmpeg
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - run: cargo fmt --check
@@ -65,15 +75,17 @@ jobs:
 
   vulkan:
     name: build with Vulkan (default features)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           # whisper-rs-sys doesn't rebuild when GGML_NATIVE changes, so bump this to drop old builds.
           prefix-key: v1-portable
       - name: Install Vulkan headers and shader compiler
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan-dev glslc
       - run: cargo build --all-targets
 
