@@ -264,7 +264,7 @@ pub fn install(force: bool, print: bool) -> Result<()> {
     match plan_restart(is_active()?, write != Write::Same, status.as_ref()) {
         Restart::Start => {
             systemctl(&["start", UNIT])?;
-            println!("started; follow its log with `journalctl --user -u kute -f`");
+            println!("started; follow its log with `kute log -f`");
         }
         Restart::Keep => println!("already running"),
         Restart::Now => {
@@ -326,6 +326,62 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// `kute log`: the daemon's recent log, from the journal on Linux and from the launchd
+/// agent's log file on macOS. Runs `journalctl` or `tail` in place of kute, so its pager,
+/// colours and Ctrl-C behave as they do when run by hand.
+pub fn log(lines: u32, follow: bool) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let mut command = if cfg!(target_os = "macos") {
+        let path = crate::launchd::log_path()?;
+        if !path.exists() {
+            bail!(
+                "no log at {} yet; it appears once `kute service install` starts the daemon",
+                path.display()
+            );
+        }
+        log_command(Logger::Tail(&path), lines, follow)
+    } else {
+        log_command(Logger::Journal, lines, follow)
+    };
+    let program = command.get_program().to_string_lossy().into_owned();
+    // exec returns only when it fails.
+    let err = command.exec();
+    Err(err).with_context(|| format!("running {program}"))
+}
+
+/// Where `kute log` reads the daemon's log from.
+#[derive(Debug, Clone, Copy)]
+enum Logger<'a> {
+    /// The systemd user journal of [`UNIT`].
+    Journal,
+    /// A file the daemon writes to (the launchd agent's log).
+    Tail(&'a Path),
+}
+
+fn log_command(logger: Logger, lines: u32, follow: bool) -> Command {
+    let lines = lines.to_string();
+    match logger {
+        Logger::Journal => {
+            let mut c = Command::new("journalctl");
+            c.args(["--user", "--unit", UNIT, "--lines", &lines]);
+            if follow {
+                c.arg("--follow");
+            }
+            c
+        }
+        Logger::Tail(path) => {
+            let mut c = Command::new("tail");
+            c.args(["-n", &lines]);
+            if follow {
+                // -F keeps following when the file is replaced.
+                c.arg("-F");
+            }
+            c.arg(path);
+            c
+        }
+    }
+}
+
 fn systemctl(args: &[&str]) -> Result<()> {
     let status = Command::new("systemctl")
         .arg("--user")
@@ -360,6 +416,39 @@ mod tests {
             retrying: 0,
             running_job: running_job.map(Into::into),
         }
+    }
+
+    #[test]
+    fn log_reads_the_journal_of_the_unit() {
+        let command = log_command(Logger::Journal, 20, false);
+        assert_eq!(command.get_program(), "journalctl");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["--user", "--unit", UNIT, "--lines", "20"]);
+
+        let command = log_command(Logger::Journal, 5, true);
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["--user", "--unit", UNIT, "--lines", "5", "--follow"]);
+    }
+
+    #[test]
+    fn log_tails_the_agent_log_file() {
+        let path = Path::new("/Users/alex/Library/Logs/kute.log");
+        let command = log_command(Logger::Tail(path), 20, false);
+        assert_eq!(command.get_program(), "tail");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, [OsStr::new("-n"), "20".as_ref(), path.as_os_str()]);
+
+        let command = log_command(Logger::Tail(path), 100, true);
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                OsStr::new("-n"),
+                "100".as_ref(),
+                "-F".as_ref(),
+                path.as_os_str()
+            ]
+        );
     }
 
     #[test]

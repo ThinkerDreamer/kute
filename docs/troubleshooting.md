@@ -5,7 +5,7 @@ Start with these three:
 ```bash
 kute doctor                         # is everything kute needs installed and set up
 kute status                         # is the daemon running, what is it doing, what's queued
-journalctl --user -u kute -n 100    # its recent log, if it runs as a systemd service
+kute log -n 100                     # its recent log, if it runs as a service
 ```
 
 `kute doctor` prints one line per check: `ok`, `WARN` (kute runs, but something won't work) or
@@ -92,7 +92,7 @@ run `kute process <id>` to finish it right away.
 
 ## The "Summary ready" notification doesn't open the file
 
-The log (`journalctl --user -u kute`) says why after each click, e.g. `xdg-open ... failed`.
+The log (`kute log`) says why after each click, e.g. `xdg-open ... failed`.
 
 - **`no DISPLAY environment variable specified` or `no method available`:** the daemon started
   before your desktop session and has no display. kute takes the display from

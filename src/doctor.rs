@@ -808,7 +808,7 @@ fn daemon(unit_installed: bool) -> Vec<Check> {
             Check::warn(
                 "service",
                 format!(
-                    "{} is installed but not active; see `journalctl --user -u kute`",
+                    "{} is installed but not active; see `kute log`",
                     service::UNIT
                 ),
             )

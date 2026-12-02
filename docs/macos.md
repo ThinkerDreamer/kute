@@ -31,9 +31,10 @@ You need a Mac with Apple Silicon (M1 or later) on macOS 14.2 or later.
 6. Check the setup: `kute doctor`
 7. Start kute at login: `kute service install`
 
-Its log is `~/Library/Logs/kute.log`. Recordings, transcripts and summaries go to
-`~/Library/Application Support/kute/sessions`, and the config file is
-`~/Library/Application Support/kute/config.toml` (see [configuration.md](configuration.md)).
+Its log is `~/Library/Logs/kute.log`: `kute log` shows its end, and `kute log -f` follows it.
+Recordings, transcripts and summaries go to `~/Library/Application Support/kute/sessions`, and
+the config file is `~/Library/Application Support/kute/config.toml` (see
+[configuration.md](configuration.md)).
 `kute service install` writes that file with every key commented out at its default if it
 doesn't exist yet.
 
@@ -65,7 +66,7 @@ app, FaceTime, Slack huddles. For each, please note:
 - Do both sides of the conversation appear in the transcript (`kute show <session>`)?
 - Did it record something that wasn't a call?
 
-When something goes wrong, `kute doctor` and the end of `~/Library/Logs/kute.log` help the
+When something goes wrong, `kute doctor` and the end of its log (`kute log -n 100`) help the
 most. The log names apps and devices, but contains no audio or transcripts.
 
 ## Updating and removing

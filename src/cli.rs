@@ -189,6 +189,16 @@ enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
+    /// Show the daemon's log when it runs as a service (journalctl, or the launchd agent's
+    /// log file on macOS)
+    Log {
+        /// How many of the latest lines to show
+        #[arg(short = 'n', long, default_value_t = 20)]
+        lines: u32,
+        /// Keep printing new lines as the daemon writes them
+        #[arg(short, long)]
+        follow: bool,
+    },
     /// Run the daemon at login, as a systemd user service
     Service {
         #[command(subcommand)]
@@ -320,6 +330,9 @@ pub fn run() -> Result<()> {
             ServiceCommand::Install { force, print } => service::install(*force, *print),
             ServiceCommand::Uninstall => service::uninstall(),
         };
+    }
+    if let Command::Log { lines, follow } = &cli.command {
+        return service::log(*lines, *follow);
     }
     if let Command::Debug {
         command: DebugCommand::Trace { out, duration },
@@ -525,6 +538,7 @@ pub fn run() -> Result<()> {
         )?,
         Command::Reindex => run_job(&store, &config, &Job::Reindex)?,
         Command::Service { .. }
+        | Command::Log { .. }
         | Command::Doctor { .. }
         | Command::Debug {
             command: DebugCommand::Trace { .. },
@@ -803,8 +817,8 @@ fn queue_on_daemon(store: &Store, config: &Config, job: &Job) -> Result<bool> {
     };
     // Failures show up as a notification and in the daemon's log, not here.
     println!(
-        "{message}; the daemon logs the result (journalctl --user -u kute, or the \
-         terminal running kute daemon)"
+        "{message}; the daemon logs the result (`kute log`, or the terminal \
+         running kute daemon)"
     );
     Ok(true)
 }

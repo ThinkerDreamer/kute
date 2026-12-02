@@ -93,7 +93,7 @@ or as a systemd user service, so it starts when you log in:
 
 ```bash
 kute service install               # writes ~/.config/systemd/user/kute.service, enables and starts it
-journalctl --user -u kute -f       # what it's doing
+kute log -f                        # what it's doing (journalctl --user -u kute -f)
 ```
 
 See [Installing](docs/install.md#running-the-daemon-at-login) for API keys and for replacing a
@@ -110,6 +110,7 @@ there is no kdialog). From a terminal:
 ```bash
 kute status                 # idle, recording, ...; the current session; the queue
 kute status --json          # the same for scripts; "recording": true while kute captures audio
+kute log                    # the daemon's last 20 log lines; -n 100 for more, -f to follow
 kute record "Standup"       # record now, until `kute stop` or the call ends
 kute stop                   # end the current session now
 kute discard                # end it and delete it

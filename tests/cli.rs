@@ -210,8 +210,8 @@ fn a_job_queued_on_the_daemon_says_where_its_result_goes() {
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "queued reindex; the daemon logs the result (journalctl --user -u kute, or the \
-         terminal running kute daemon)\n"
+        "queued reindex; the daemon logs the result (`kute log`, or the terminal \
+         running kute daemon)\n"
     );
     assert_eq!(queued.try_recv().unwrap(), kute::jobs::Job::Reindex);
 }
