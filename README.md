@@ -102,10 +102,12 @@ unit you wrote by hand.
 Then just take calls. While one is recorded, a notification "Recording: <app>" offers Stop and
 Discard, and the mic in the tray icon (an ear and a mic) turns red. When a summary is ready, a
 notification shows its first line; click it to open `summary.md`. The tray icon's menu records,
-stops (keeping or deleting the recording), turns call detection off and on, and opens the
-recordings folder. While a call is recorded, the menu also sets the call's title, who else is on
-it, its languages and notes for the summary, each in a small dialog (kdialog, or zenity where
-there is no kdialog). From a terminal:
+stops (keeping or deleting the recording), turns call detection off and on, opens the
+recordings folder, and quits kute after asking (a recording in progress is kept, and kute
+finishes transcribing and the rest of its work before it exits; the systemd unit starts it
+again at your next login). While a call is recorded, the menu also sets the
+call's title, who else is on it, its languages and notes for the summary, each in a small dialog
+(kdialog, or zenity where there is no kdialog). From a terminal:
 
 ```bash
 kute status                 # idle, recording, ...; the current session; the queue

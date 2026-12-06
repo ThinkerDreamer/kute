@@ -1,6 +1,6 @@
-//! Small dialogs that ask for a line or a few lines of text, for the tray: a tray menu can't
-//! take text. They run `kdialog` (Plasma) or `zenity` (GNOME and others), whichever is
-//! installed, so kute needs no toolkit of its own.
+//! Small dialogs that ask for a line or a few lines of text, or a yes or no, for the tray: a
+//! tray menu can't take text. They run `kdialog` (Plasma) or `zenity` (GNOME and others),
+//! whichever is installed, so kute needs no toolkit of its own.
 
 use anyhow::{Context, Result, bail};
 use std::io::Write;
@@ -73,6 +73,47 @@ impl Dialogs {
             // Cancel, or the window was closed.
             Some(1) | Some(-1) => Ok(None),
             _ => bail!("{} failed ({})", self.program.display(), output.status),
+        }
+    }
+
+    /// Asks a yes-or-no question and waits; `yes` labels the button that agrees. True only
+    /// when that button was pressed: Cancel and closing the window are a no.
+    pub fn confirm(&self, title: &str, question: &str, yes: &str) -> Result<bool> {
+        let args = match self.kind {
+            Kind::Kdialog => vec![
+                "--title",
+                title,
+                "--warningyesno",
+                question,
+                "--yes-label",
+                yes,
+                "--no-label",
+                "Cancel",
+            ],
+            Kind::Zenity => vec![
+                "--question",
+                "--title",
+                title,
+                "--text",
+                question,
+                "--ok-label",
+                yes,
+                "--cancel-label",
+                "Cancel",
+            ],
+        };
+        let status = self
+            .command(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()
+            .with_context(|| format!("running {}", self.program.display()))?;
+        // kdialog and zenity exit 0 for the agreeing button and 1 for the other one, or for
+        // closing the window; kdialog exits 2 for Cancel.
+        match status.code() {
+            Some(0) => Ok(true),
+            Some(1) | Some(2) => Ok(false),
+            _ => bail!("{} failed ({status})", self.program.display()),
         }
     }
 
@@ -206,6 +247,33 @@ mod tests {
             d.ask(&ask(true)).unwrap().as_deref(),
             Some("Planning\nmore")
         );
+    }
+
+    #[test]
+    fn confirm_is_yes_only_on_the_agreeing_button() {
+        let dir = tempfile::tempdir().unwrap();
+        // Says yes when it was given the button's label, as kdialog would show it.
+        script(
+            dir.path(),
+            "kdialog",
+            r#"[ "$3" = --warningyesno ] && [ "$6" = Quit ]"#,
+        );
+        let d = Dialogs::find_in(dir.path().as_os_str()).unwrap();
+        assert!(d.confirm("kute", "Quit kute?", "Quit").unwrap());
+        assert!(!d.confirm("kute", "Quit kute?", "Leave").unwrap());
+        script(dir.path(), "kdialog", "exit 2");
+        assert!(!d.confirm("kute", "Quit kute?", "Quit").unwrap());
+        script(dir.path(), "kdialog", "exit 3");
+        assert!(d.confirm("kute", "Quit kute?", "Quit").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        script(
+            dir.path(),
+            "zenity",
+            r#"[ "$1" = --question ] && [ "$6" = --ok-label ] && [ "$7" = Quit ]"#,
+        );
+        let d = Dialogs::find_in(dir.path().as_os_str()).unwrap();
+        assert!(d.confirm("kute", "Quit kute?", "Quit").unwrap());
     }
 
     #[test]

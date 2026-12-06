@@ -1,7 +1,7 @@
 //! The tray icon (a StatusNotifierItem, through `ksni`): shows whether kute is listening,
 //! recording or paused and what it is working on, and offers Record / Stop / Discard,
 //! the call's details (title, who else is on it, languages, notes; through `dialog`),
-//! Detect calls on and off, and the recordings folder.
+//! Detect calls on and off, the recordings folder, and Quit (after asking).
 //!
 //! The daemon sends it each new `Status`; its menu sends `TrayAction`s back.
 
@@ -13,7 +13,7 @@ use crate::store::{LanguageChange, Meta, Store, Track};
 use crate::transcribe::parse_languages;
 use anyhow::Result;
 use ksni::blocking::TrayMethods;
-use ksni::menu::{CheckmarkItem, StandardItem};
+use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{MenuItem, ToolTip};
 use std::sync::mpsc::Sender;
 
@@ -29,6 +29,9 @@ pub enum TrayAction {
     Resume,
     /// Change a session's details (title, others' name, languages, notes).
     Edit(Job),
+    /// Stop the daemon, keeping a recording in progress. Asked for only once the user said
+    /// yes to "Are you sure?".
+    Quit,
 }
 
 /// A detail of the call the menu lets you type in.
@@ -149,6 +152,33 @@ fn language_change(text: &str) -> Result<LanguageChange> {
     })
 }
 
+/// "Are you sure?" for Quit, saying what quitting does to what the menu showed (kute stops a
+/// recording and finishes all the work in progress before it exits). `service`: the daemon
+/// runs as the systemd unit, which a clean exit leaves stopped until the next login.
+fn quit_question(view: &View, service: bool) -> String {
+    let mut text = String::from("Quit kute?\n\n");
+    if view.recording.is_some() {
+        text.push_str(
+            "It is recording a call: quitting stops the recording and keeps it, \
+             and kute transcribes it before exiting.\n",
+        );
+    }
+    if view.working {
+        text.push_str("kute finishes the work in progress before exiting.\n");
+    }
+    // Quitting drops the retries, which can be minutes away.
+    if view.retrying {
+        text.push_str("Transcriptions waiting to retry are picked up when kute starts again.\n");
+    }
+    text.push_str(if service {
+        "Until then, no calls are recorded. It starts again when you next log in, \
+         or with: systemctl --user start kute"
+    } else {
+        "Until then, no calls are recorded. Start it again with: kute daemon"
+    });
+    text
+}
+
 /// What the tray shows for a status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
@@ -160,6 +190,13 @@ pub struct View {
     /// The session being recorded, which Stop and Discard act on.
     pub recording: Option<String>,
     pub paused: bool,
+    /// A job is running or queued.
+    pub working: bool,
+    /// A transcription is waiting to be tried again.
+    pub retrying: bool,
+    /// Quit was chosen and the daemon is finishing its work: the menu offers nothing that
+    /// would start more.
+    pub quitting: bool,
 }
 
 /// The tray icon's state.
@@ -286,13 +323,21 @@ fn starting() -> View {
         details: Vec::new(),
         recording: None,
         paused: false,
+        working: false,
+        retrying: false,
+        quitting: false,
     }
 }
 
 pub fn view(status: &Status) -> View {
     // A Tentative session is not shown (spec section 5): it may be a mic check.
     let recording = matches!(status.phase, Phase::Recording | Phase::Grace);
-    let (icon, headline) = if recording {
+    let (icon, headline) = if status.quitting {
+        (
+            Icon::Paused,
+            "Quitting: finishing the work in progress".into(),
+        )
+    } else if recording {
         let headline = match &status.app {
             Some(app) => format!("Recording: {app}"),
             None => "Recording".into(),
@@ -326,6 +371,9 @@ pub fn view(status: &Status) -> View {
             None
         },
         paused: status.paused,
+        working: status.running_job.is_some() || status.queued > 0,
+        retrying: status.retrying > 0,
+        quitting: status.quitting,
     }
 }
 
@@ -342,6 +390,8 @@ pub struct KuteTray {
     passive_when_idle: bool,
     /// Where kute's own icons are; `None`: use the theme's.
     icons: Option<std::path::PathBuf>,
+    /// The daemon runs as the systemd unit (it sets `INVOCATION_ID`), for Quit's question.
+    service: bool,
 }
 
 /// Whether the desktop tucks a passive tray item away instead of hiding it: only Plasma, as
@@ -402,6 +452,25 @@ impl KuteTray {
             }
         });
     }
+
+    /// Asks "Are you sure?" on a thread of its own, and quits on a yes. A dialog that
+    /// fails to run is logged, and kute keeps running.
+    fn quit(&self) {
+        let Some(dialogs) = self.dialogs() else {
+            return;
+        };
+        let question = quit_question(&self.view, self.service);
+        let actions = self.actions.clone();
+        std::thread::spawn(
+            move || match dialogs.confirm("Quit kute", &question, "Quit") {
+                Ok(true) => {
+                    let _ = actions.send(TrayAction::Quit);
+                }
+                Ok(false) => {}
+                Err(e) => eprintln!("kute: {e:#}"),
+            },
+        );
+    }
 }
 
 impl ksni::Tray for KuteTray {
@@ -460,6 +529,24 @@ impl ksni::Tray for KuteTray {
         let mut items = vec![label(&self.view.headline)];
         items.extend(self.view.details.iter().map(|d| label(d)));
         items.push(MenuItem::Separator);
+        let open_folder = || -> MenuItem<Self> {
+            StandardItem {
+                label: "Open recordings folder".into(),
+                icon_name: "folder-open".into(),
+                activate: Box::new(|t: &mut Self| {
+                    let (open, dir) = (t.open.clone(), t.store.sessions_dir());
+                    // Opening waits for the program; the menu must not.
+                    std::thread::spawn(move || crate::notify::open_with(&open, &dir));
+                }),
+                ..Default::default()
+            }
+            .into()
+        };
+        if self.view.quitting {
+            // Record, Detect calls and Quit would do nothing now.
+            items.push(open_folder());
+            return items;
+        }
         match &self.view.recording {
             Some(id) => {
                 let (stop, discard) = (id.clone(), id.clone());
@@ -531,19 +618,37 @@ impl ksni::Tray for KuteTray {
             .into(),
         );
         items.push(MenuItem::Separator);
-        items.push(
+        items.push(open_folder());
+        items.push(MenuItem::Separator);
+        items.push(if self.dialogs().is_some() {
             StandardItem {
-                label: "Open recordings folder".into(),
-                icon_name: "folder-open".into(),
-                activate: Box::new(|t: &mut Self| {
-                    let (open, dir) = (t.open.clone(), t.store.sessions_dir());
-                    // Opening waits for the program; the menu must not.
-                    std::thread::spawn(move || crate::notify::open_with(&open, &dir));
-                }),
+                label: "Quit kute".into(),
+                icon_name: "application-exit".into(),
+                activate: Box::new(|t: &mut Self| t.quit()),
                 ..Default::default()
             }
-            .into(),
-        );
+            .into()
+        } else {
+            // No dialog to ask in: the submenu's one item is the "Are you sure?".
+            SubMenu {
+                label: "Quit kute".into(),
+                icon_name: "application-exit".into(),
+                submenu: vec![
+                    StandardItem {
+                        label: if self.view.recording.is_some() {
+                            "Stop recording and quit".into()
+                        } else {
+                            "Yes, quit kute".into()
+                        },
+                        activate: Box::new(|t: &mut Self| t.send(TrayAction::Quit)),
+                        ..Default::default()
+                    }
+                    .into(),
+                ],
+                ..Default::default()
+            }
+            .into()
+        });
         items
     }
 
@@ -588,6 +693,7 @@ impl Tray {
                 std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
             ),
             icons: own_icons(),
+            service: std::env::var_os("INVOCATION_ID").is_some(),
         };
         let handle = tray
             .assume_sni_available(true)
@@ -616,6 +722,7 @@ mod tests {
             queued: 0,
             retrying: 0,
             running_job: None,
+            quitting: false,
         }
     }
 
@@ -677,6 +784,7 @@ mod tests {
             dialog_path: Some(std::ffi::OsString::new()),
             passive_when_idle: true,
             icons: None,
+            service: true,
         };
         (tray, rx)
     }
@@ -886,17 +994,124 @@ mod tests {
         );
     }
 
-    /// Activates the menu item with this label, as a click would.
+    /// Activates the menu item with this label, as a click would; submenus included.
     fn click(tray: &mut KuteTray, label: &str) {
-        let items = tray.menu();
-        for item in items {
-            match item {
-                MenuItem::Standard(s) if s.label == label => return (s.activate)(tray),
-                MenuItem::Checkmark(c) if c.label == label => return (c.activate)(tray),
-                _ => {}
-            }
+        fn find(items: Vec<MenuItem<KuteTray>>, label: &str) -> Option<MenuItem<KuteTray>> {
+            items.into_iter().find_map(|item| match item {
+                MenuItem::Standard(ref s) if s.label == label => Some(item),
+                MenuItem::Checkmark(ref c) if c.label == label => Some(item),
+                MenuItem::SubMenu(m) => find(m.submenu, label),
+                _ => None,
+            })
         }
-        panic!("no menu item {label:?}");
+        match find(tray.menu(), label) {
+            Some(MenuItem::Standard(s)) => (s.activate)(tray),
+            Some(MenuItem::Checkmark(c)) => (c.activate)(tray),
+            _ => panic!("no menu item {label:?}"),
+        }
+    }
+
+    #[test]
+    fn quitting_says_what_happens_to_the_recording_and_the_work() {
+        let idle = view(&status(Phase::Idle));
+        let q = quit_question(&idle, true);
+        assert!(q.starts_with("Quit kute?"), "{q}");
+        assert!(!q.contains("recording"), "{q}");
+        assert!(q.contains("systemctl --user start kute"), "{q}");
+        assert!(quit_question(&idle, false).contains("kute daemon"));
+
+        let mut busy = status(Phase::Recording);
+        busy.running_job = Some("process 2026-11-06T090000".into());
+        let q = quit_question(&view(&busy), true);
+        assert!(q.contains("stops the recording and keeps it"), "{q}");
+        assert!(q.contains("kute transcribes it before exiting"), "{q}");
+        assert!(
+            q.contains("finishes the work in progress before exiting"),
+            "{q}"
+        );
+        assert!(!q.contains("retry"), "{q}");
+
+        // A retry isn't waited for: the next start does it.
+        let mut retrying = status(Phase::Idle);
+        retrying.retrying = 1;
+        let q = quit_question(&view(&retrying), true);
+        assert!(!q.contains("finishes the work"), "{q}");
+        assert!(
+            q.contains("waiting to retry are picked up when kute starts again"),
+            "{q}"
+        );
+    }
+
+    #[test]
+    fn quitting_shows_the_work_and_offers_nothing_that_would_start_more() {
+        let mut s = status(Phase::Idle);
+        s.paused = true;
+        s.quitting = true;
+        s.running_job = Some("summarize 2026-11-06T090000".into());
+        let v = view(&s);
+        assert_eq!(v.icon, Icon::Paused);
+        assert_eq!(v.headline, "Quitting: finishing the work in progress");
+        assert_eq!(v.details, ["Working: summarize 2026-11-06T090000"]);
+
+        let (t, _rx) = tray(&s);
+        let labels: Vec<String> = t
+            .menu()
+            .into_iter()
+            .filter_map(|i| match i {
+                MenuItem::Standard(s) => Some(s.label),
+                MenuItem::Checkmark(c) => Some(c.label),
+                MenuItem::SubMenu(m) => Some(m.label),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Quitting: finishing the work in progress",
+                "Working: summarize 2026-11-06T090000",
+                "Open recordings folder",
+            ]
+        );
+    }
+
+    #[test]
+    fn quit_without_a_dialog_asks_in_a_submenu() {
+        let (mut t, rx) = tray(&status(Phase::Idle));
+        let quit = t.menu().into_iter().find_map(|i| match i {
+            MenuItem::SubMenu(m) if m.label == "Quit kute" => Some(m.submenu.len()),
+            _ => None,
+        });
+        assert_eq!(quit, Some(1));
+        click(&mut t, "Yes, quit kute");
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [TrayAction::Quit]);
+
+        let (mut t, rx) = tray(&status(Phase::Recording));
+        click(&mut t, "Stop recording and quit");
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [TrayAction::Quit]);
+    }
+
+    #[test]
+    fn quit_asks_first_and_only_a_yes_quits() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let kdialog = dir.path().join("kdialog");
+        let answer = |code: u8| {
+            std::fs::write(&kdialog, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&kdialog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let (mut t, rx) = tray(&status(Phase::Idle));
+        t.dialog_path = Some(dir.path().as_os_str().to_owned());
+        let wait = std::time::Duration::from_secs(10);
+
+        answer(1);
+        click(&mut t, "Quit kute");
+        // The dialog runs on its own thread; a no sends nothing.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(rx.try_recv().ok(), None);
+
+        answer(0);
+        click(&mut t, "Quit kute");
+        assert_eq!(rx.recv_timeout(wait).unwrap(), TrayAction::Quit);
     }
 
     #[test]

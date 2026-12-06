@@ -169,6 +169,12 @@ impl Pipeline<'_> {
         self.compress_if_ready(session, &mut meta, &mut report)?;
         write_documents(session, &meta, &self.config.labels)?;
         index_session(self.index, session)?;
+        // Done only once the documents and the index are written too. A daemon that stops
+        // before then (Quit in the tray exits without waiting for processing) leaves the
+        // session in `processing`, so the next start finishes it.
+        if meta.compression.stage == CompressionStage::Done && meta.state != SessionState::Done {
+            session.update_meta(|m| m.state = SessionState::Done)?;
+        }
         Ok(report)
     }
 
@@ -378,7 +384,6 @@ impl Pipeline<'_> {
             Ok(()) => {
                 m.compression.stage = CompressionStage::Done;
                 m.compression.error = None;
-                m.state = SessionState::Done;
             }
             Err(e) => {
                 m.compression.stage = CompressionStage::Failed;
@@ -767,6 +772,30 @@ mod tests {
         // "ru" is forced on the me track; the others track is detected ("en" from the fake).
         assert_eq!(languages.me.as_deref(), Some("ru"));
         assert_eq!(languages.others.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn processing_again_finishes_a_session_stopped_before_its_documents() {
+        let f = fixture(2.0, 2.0, 2_000);
+        let mut asr = FakeProvider::new();
+        let sum = summarizer(false);
+        pipeline(&f, &mut asr, Some(&sum))
+            .process(&f.session)
+            .unwrap();
+        // As a daemon that quit after compressing, before the documents and the index,
+        // leaves it.
+        f.session
+            .update_meta(|m| m.state = SessionState::Processing)
+            .unwrap();
+        std::fs::remove_file(f.session.transcript_path()).unwrap();
+
+        pipeline(&f, &mut asr, Some(&sum))
+            .process(&f.session)
+            .unwrap();
+        let meta = f.session.load_meta().unwrap();
+        assert_eq!(meta.compression.stage, CompressionStage::Done);
+        assert_eq!(meta.state, SessionState::Done);
+        assert!(f.session.transcript_path().is_file());
     }
 
     #[test]

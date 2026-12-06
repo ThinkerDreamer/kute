@@ -414,6 +414,7 @@ mod tests {
             app: None,
             queued: 0,
             retrying: 0,
+            quitting: false,
             running_job: running_job.map(Into::into),
         }
     }

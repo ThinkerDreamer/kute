@@ -776,9 +776,10 @@ fn daemon(unit_installed: bool) -> Vec<Check> {
         Some(Response::Status { status }) => Check::ok(
             "daemon",
             format!(
-                "running ({}{})",
+                "running ({}{}{})",
                 format!("{:?}", status.phase).to_lowercase(),
-                if status.paused { ", paused" } else { "" }
+                if status.paused { ", paused" } else { "" },
+                if status.quitting { ", quitting" } else { "" }
             ),
         ),
         Some(_) => Check::warn("daemon", "answers, but not with its status"),

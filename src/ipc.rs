@@ -57,6 +57,9 @@ pub struct Status {
     #[serde(default)]
     pub retrying: usize,
     pub running_job: Option<String>,
+    /// The tray's Quit was chosen: the daemon exits once the work in progress is done.
+    #[serde(default)]
+    pub quitting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -351,6 +354,7 @@ mod tests {
             queued: 2,
             retrying: 1,
             running_job: Some("process".into()),
+            quitting: false,
         }
     }
 

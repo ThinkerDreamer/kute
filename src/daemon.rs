@@ -62,6 +62,8 @@ pub struct Daemon {
     source: Box<dyn CaptureSource>,
     vad: VadFactory,
     notifier: Box<dyn Notifier>,
+    /// The tray's Quit: the event loop ends once all the queued and running work is done.
+    quitting: bool,
 }
 
 impl Daemon {
@@ -86,7 +88,15 @@ impl Daemon {
             source,
             vad,
             notifier: Box::new(Silent),
+            quitting: false,
         }
+    }
+
+    /// True once Quit was chosen, nothing is recording, and every queued and running job is
+    /// done. Scheduled retries don't count: quitting drops them, and their sessions stay in
+    /// `processing`, which the next start processes again.
+    pub fn ready_to_quit(&self) -> bool {
+        self.quitting && self.live.is_none() && self.queue.is_empty() && self.running.is_none()
     }
 
     /// Where announcements go (recording, a summary is ready, a failure). Silent unless set.
@@ -133,6 +143,7 @@ impl Daemon {
             queued: self.queue.len(),
             retrying: self.retries.len(),
             running_job: self.running.as_ref().map(ToString::to_string),
+            quitting: self.quitting,
         }
     }
 
@@ -243,8 +254,52 @@ impl Daemon {
             TrayAction::Discard(id) => (Request::Discard, Some(id)),
             TrayAction::Pause => (Request::Pause, None),
             TrayAction::Resume => (Request::Resume, None),
+            TrayAction::Quit => return self.quit(now_ms),
         };
         self.act(request, id.as_deref(), "the tray", now_ms);
+    }
+
+    /// Ends the recording the way pausing does, a call kept and a mic check (Tentative)
+    /// dropped, stops listening for calls, then has the event loop end once every queued and
+    /// running job is done, the recording's transcription included (see `ready_to_quit`).
+    /// A clean exit is not restarted by the systemd unit (`Restart=on-failure`) or the
+    /// launchd agent (`SuccessfulExit` false).
+    fn quit(&mut self, now_ms: u64) {
+        if self.live.is_some() {
+            let request = if self.detector.phase() == Phase::Tentative {
+                Request::Discard
+            } else {
+                Request::Stop
+            };
+            self.act(request, None, "Quit in the tray", now_ms);
+        }
+        // If stopping failed, drop the session anyway so quitting can't get stuck. That stops
+        // the recording, and the next start recovers the session.
+        if let Some(live) = self.live.take() {
+            eprintln!(
+                "kute: couldn't stop {}; it will be recovered on next start",
+                live.id()
+            );
+        }
+        // No new call is picked up while the last jobs finish.
+        let actions = self.detector.pause();
+        if let Err(e) = self.apply(actions) {
+            eprintln!("kute: {e:#}");
+        }
+        self.quitting = true;
+        // Retries can be minutes away, so they don't hold Quit. Their sessions are still in
+        // `processing`, so the next start processes them again.
+        self.retries.clear();
+        // Stopping queued the recording's processing; with nothing running yet, nothing
+        // else would start it.
+        if let Err(e) = self.start_next() {
+            eprintln!("kute: {e:#}");
+        }
+        if self.ready_to_quit() {
+            eprintln!("kute: quitting (from the tray)");
+        } else {
+            eprintln!("kute: quitting (from the tray) once the queued jobs are done");
+        }
     }
 
     /// Runs a request from a button, and logs what came of it. `for_id` is the session the
@@ -291,6 +346,9 @@ impl Daemon {
                     archive: std::fs::canonicalize(self.store.root())
                         .unwrap_or_else(|_| self.store.root().to_path_buf()),
                 });
+            }
+            Request::Record { .. } | Request::Resume if self.quitting => {
+                bail!("kute is quitting");
             }
             Request::Record { title } => {
                 let actions = match self.detector.record(now_ms) {
@@ -388,9 +446,11 @@ impl Daemon {
             // was on isn't always known, so this checks every one deleted while it ran.
             remove_leftovers(&self.store, id);
         }
-        // Always `Process`, even after an `Import`: the session exists now.
+        // Always `Process`, even after an `Import`: the session exists now. Not while
+        // quitting: the session stays in `processing`, and the next start retries it.
         if let (Some(delay), Some(id)) = (done.retry_after, done.session)
             && !discarded.contains(&id)
+            && !self.quitting
         {
             eprintln!("kute: transcribing {id} again in {} s", delay.as_secs());
             let at = now_ms.saturating_add(delay.as_millis() as u64);
@@ -721,6 +781,9 @@ pub fn run(store: Store, config: Config) -> Result<()> {
         if let Err(e) = daemon.handle(event, now_ms) {
             eprintln!("kute: {e:#}");
         }
+        if daemon.ready_to_quit() {
+            break;
+        }
         if let Some(tray) = &tray {
             let status = daemon.status();
             if shown.as_ref() != Some(&status) {
@@ -890,6 +953,150 @@ mod tests {
             worker.try_recv(),
             Ok(WorkerMsg::Run(Job::Process { id: queued })) if queued == id
         ));
+    }
+
+    #[test]
+    fn quit_keeps_the_recording_and_ends_the_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().join("kute")).unwrap();
+        let (tx, worker) = mpsc::channel();
+        let mut d = Daemon::new(
+            store.clone(),
+            Config::default(),
+            Box::new(FakeSource::default()),
+            run_vad(),
+            tx,
+        );
+        d.handle(Event::Tray(TrayAction::Quit), 0).unwrap();
+        assert!(d.ready_to_quit());
+
+        let mut d = Daemon::new(
+            store.clone(),
+            Config::default(),
+            Box::new(FakeSource::default()),
+            run_vad(),
+            d.worker.clone(),
+        );
+        d.control(Request::Record { title: None }, 0).unwrap();
+        let id = d.live_id();
+        assert!(!d.ready_to_quit());
+        d.handle(Event::Tray(TrayAction::Quit), 1_000).unwrap();
+        assert!(d.live.is_none());
+        // Kept, not deleted, and transcribed before kute exits.
+        let meta = store.session(&id).unwrap().load_meta().unwrap();
+        assert_eq!(meta.state, SessionState::Processing);
+        let process = Job::Process { id: id.clone() };
+        assert!(matches!(worker.try_recv(), Ok(WorkerMsg::Run(job)) if job == process));
+        assert!(!d.ready_to_quit());
+        d.done(
+            WorkerDone {
+                job: process,
+                result: Ok(Default::default()),
+                retry_after: None,
+                session: None,
+                problems: crate::jobs::Problems::default(),
+            },
+            2_000,
+        )
+        .unwrap();
+        assert!(d.ready_to_quit());
+    }
+
+    #[test]
+    fn quit_does_not_hang_on_a_recording_it_cannot_stop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().join("kute")).unwrap();
+        let (tx, _worker) = mpsc::channel();
+        let mut d = Daemon::new(
+            store.clone(),
+            Config::default(),
+            Box::new(FakeSource::default()),
+            run_vad(),
+            tx,
+        );
+        d.control(Request::Record { title: None }, 0).unwrap();
+        let id = d.live_id();
+        // The detector and the session came apart: Stop fails, as it has nothing to stop.
+        d.detector = Detector::new(&d.config.detect, 1);
+        assert!(d.control(Request::Stop, 500).is_err());
+
+        d.handle(Event::Tray(TrayAction::Quit), 1_000).unwrap();
+        assert!(d.live.is_none());
+        assert!(d.ready_to_quit());
+        assert!(d.status().quitting);
+        // Left in `recording`, which the next start repairs.
+        let meta = store.session(&id).unwrap().load_meta().unwrap();
+        assert_eq!(meta.state, SessionState::Recording);
+        let recovered = live::recover(&store).unwrap();
+        assert_eq!(recovered.len(), 1);
+        let meta = store.session(&id).unwrap().load_meta().unwrap();
+        assert_eq!(meta.state, SessionState::Processing);
+    }
+
+    #[test]
+    fn quit_waits_for_every_job_but_not_for_retries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().join("kute")).unwrap();
+        let (tx, worker) = mpsc::channel();
+        let mut d = Daemon::new(
+            store.clone(),
+            Config::default(),
+            Box::new(FakeSource::default()),
+            run_vad(),
+            tx,
+        );
+        let summarize = Job::Summarize {
+            id: "2026-10-19T100000".into(),
+            conversation: None,
+            lang: None,
+            backend: None,
+        };
+        let process = Job::Process {
+            id: "2026-10-19T090000".into(),
+        };
+        d.running = Some(summarize.clone());
+        d.queue = [process.clone(), Job::Reindex].into();
+        // A transcription to try again in a minute: its session stays in `processing`, and
+        // the next start does it.
+        d.retries.push((
+            60_000,
+            Job::Process {
+                id: "2026-10-19T080000".into(),
+            },
+        ));
+        let done = |job, retry_after| WorkerDone {
+            job,
+            result: Ok(Default::default()),
+            retry_after,
+            session: Some("2026-10-19T090000".to_string()),
+            problems: crate::jobs::Problems::default(),
+        };
+
+        d.handle(Event::Tray(TrayAction::Quit), 0).unwrap();
+        assert!(d.retries.is_empty());
+        assert!(!d.ready_to_quit(), "the summary is still being written");
+        assert!(d.detector.paused());
+        assert!(matches!(
+            d.control(Request::Record { title: None }, 0),
+            Err(e) if e.to_string() == "kute is quitting"
+        ));
+
+        // Every job runs, in order.
+        d.done(done(summarize, None), 1_000).unwrap();
+        assert!(matches!(worker.try_recv(), Ok(WorkerMsg::Run(job)) if job == process));
+        assert!(!d.ready_to_quit());
+        // A failure that would be retried isn't, while quitting.
+        let later = Some(std::time::Duration::from_secs(60));
+        d.done(done(process, later), 1_500).unwrap();
+        assert!(d.retries.is_empty());
+        assert!(matches!(
+            worker.try_recv(),
+            Ok(WorkerMsg::Run(Job::Reindex))
+        ));
+        assert!(!d.ready_to_quit());
+        d.done(done(Job::Reindex, None), 2_000).unwrap();
+        assert!(worker.try_recv().is_err());
+        assert!(d.ready_to_quit());
     }
 
     #[test]

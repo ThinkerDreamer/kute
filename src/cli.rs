@@ -793,6 +793,9 @@ fn print_status(status: &Status) {
     println!("queued: {}", status.queued);
     println!("retrying: {}", status.retrying);
     println!("running: {}", or_dash(&status.running_job));
+    if status.quitting {
+        println!("quitting: yes, once the work in progress is done");
+    }
 }
 
 /// Makes writing to a closed stdout end the process silently, as other command line tools
@@ -1389,6 +1392,7 @@ mod tests {
             queued: 1,
             retrying: 0,
             running_job: None,
+            quitting: false,
         };
         let doc = status_document(Some(&status));
         assert_eq!(doc["running"], true);
@@ -1396,6 +1400,7 @@ mod tests {
         assert_eq!(doc["phase"], "grace");
         assert_eq!(doc["queued"], 1);
         assert_eq!(doc["session"], "2026-10-08T090000");
+        assert_eq!(doc["quitting"], false);
         status.phase = Phase::Idle;
         assert_eq!(status_document(Some(&status))["recording"], false);
     }
