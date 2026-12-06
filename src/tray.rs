@@ -153,9 +153,10 @@ fn language_change(text: &str) -> Result<LanguageChange> {
 }
 
 /// "Are you sure?" for Quit, saying what quitting does to what the menu showed (kute stops a
-/// recording and finishes all the work in progress before it exits). `service`: the daemon
-/// runs as the systemd unit, which a clean exit leaves stopped until the next login.
-fn quit_question(view: &View, service: bool) -> String {
+/// recording and finishes all the work in progress before it exits) and how to start kute
+/// again. `service`: the daemon runs as the systemd unit, which a clean exit
+/// leaves stopped until the next login. `launcher`: the applications menu has Kute.
+fn quit_question(view: &View, service: bool, launcher: bool) -> String {
     let mut text = String::from("Quit kute?\n\n");
     if view.recording.is_some() {
         text.push_str(
@@ -170,11 +171,18 @@ fn quit_question(view: &View, service: bool) -> String {
     if view.retrying {
         text.push_str("Transcriptions waiting to retry are picked up when kute starts again.\n");
     }
-    text.push_str(if service {
-        "Until then, no calls are recorded. It starts again when you next log in, \
-         or with: systemctl --user start kute"
-    } else {
-        "Until then, no calls are recorded. Start it again with: kute daemon"
+    text.push_str("Until then, no calls are recorded. ");
+    // One whole sentence per case, so each reads well.
+    text.push_str(match (launcher, service) {
+        (true, true) => {
+            "To start it again, open Kute from your applications menu; \
+             it also starts when you next log in."
+        }
+        (true, false) => {
+            "To start it again, open Kute from your applications menu, or run: kute start"
+        }
+        (false, true) => "It starts again when you next log in, or with: kute start",
+        (false, false) => "Start it again with: kute start",
     });
     text
 }
@@ -277,14 +285,20 @@ fn own_icons() -> Option<std::path::PathBuf> {
     write_icons(&dir)
         .inspect_err(|e| eprintln!("kute: using the theme's tray icons: {e:#}"))
         .ok()?;
-    let hicolor = hicolor_icons(&data);
-    if let Err(e) = write_icons(&hicolor).and_then(|()| outdate_icon_cache(&data)) {
+    if let Err(e) = write_theme_icons(&data) {
         eprintln!(
             "kute: can't add the tray icons to {}: {e:#}",
-            hicolor.display()
+            hicolor_icons(&data).display()
         );
     }
     Some(dir)
+}
+
+/// Writes kute's icons into the user's hicolor theme under `data` (the user's data folder),
+/// for the tray and the app launcher's entry.
+pub(crate) fn write_theme_icons(data: &std::path::Path) -> Result<()> {
+    write_icons(&hicolor_icons(data))?;
+    outdate_icon_cache(data)
 }
 
 /// Marks the user's hicolor icon cache, if there is one, as older than its folder.
@@ -459,7 +473,11 @@ impl KuteTray {
         let Some(dialogs) = self.dialogs() else {
             return;
         };
-        let question = quit_question(&self.view, self.service);
+        let question = quit_question(
+            &self.view,
+            self.service,
+            crate::service::has_desktop_entry(),
+        );
         let actions = self.actions.clone();
         std::thread::spawn(
             move || match dialogs.confirm("Quit kute", &question, "Quit") {
@@ -1014,15 +1032,26 @@ mod tests {
     #[test]
     fn quitting_says_what_happens_to_the_recording_and_the_work() {
         let idle = view(&status(Phase::Idle));
-        let q = quit_question(&idle, true);
+        let q = quit_question(&idle, true, true);
         assert!(q.starts_with("Quit kute?"), "{q}");
         assert!(!q.contains("recording"), "{q}");
-        assert!(q.contains("systemctl --user start kute"), "{q}");
-        assert!(quit_question(&idle, false).contains("kute daemon"));
+        assert!(
+            q.ends_with(
+                "open Kute from your applications menu; it also starts when you next log in."
+            ),
+            "{q}"
+        );
+        assert!(!q.contains("systemctl"), "{q}");
+        let q = quit_question(&idle, false, true);
+        assert!(q.ends_with("applications menu, or run: kute start"), "{q}");
+        let q = quit_question(&idle, true, false);
+        assert!(q.ends_with("next log in, or with: kute start"), "{q}");
+        let q = quit_question(&idle, false, false);
+        assert!(q.ends_with("Start it again with: kute start"), "{q}");
 
         let mut busy = status(Phase::Recording);
         busy.running_job = Some("process 2026-11-06T090000".into());
-        let q = quit_question(&view(&busy), true);
+        let q = quit_question(&view(&busy), true, true);
         assert!(q.contains("stops the recording and keeps it"), "{q}");
         assert!(q.contains("kute transcribes it before exiting"), "{q}");
         assert!(
@@ -1034,7 +1063,7 @@ mod tests {
         // A retry isn't waited for: the next start does it.
         let mut retrying = status(Phase::Idle);
         retrying.retrying = 1;
-        let q = quit_question(&view(&retrying), true);
+        let q = quit_question(&view(&retrying), true, true);
         assert!(!q.contains("finishes the work"), "{q}");
         assert!(
             q.contains("waiting to retry are picked up when kute starts again"),

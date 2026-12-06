@@ -138,6 +138,14 @@ with the new unit; if it is recording or processing, it tells you to restart it 
 (`systemctl --user restart kute`) once it's done, since a restart mid-call splits the call into
 two sessions.
 
+It also adds a **Kute** entry to your applications menu (the file
+`~/.local/share/applications/kute.desktop`). Use it to start kute again after you quit it from
+the tray. It runs `kute start`, which starts the kute service unless kute is already running.
+
+You can also run `kute start` in a terminal. If the service isn't installed, it runs
+`kute daemon` in the background instead. `kute service uninstall` removes the menu entry along
+with the service.
+
 If you wrote a `kute.service` by hand, `kute service install` won't touch it. `--force` replaces
 it and keeps yours as `kute.service.bak`.
 

@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// The unit's name, as `systemctl --user` knows it.
 pub const UNIT: &str = "kute.service";
@@ -216,6 +217,276 @@ pub fn plan_restart(active: bool, changed: bool, status: Option<&Status>) -> Res
     }
 }
 
+/// The app launcher's entry, `~/.local/share/applications/kute.desktop` (honouring
+/// `XDG_DATA_HOME`). It runs `kute start`.
+pub fn desktop_entry_path(data: &Path) -> PathBuf {
+    data.join("applications").join("kute.desktop")
+}
+
+/// The launcher entry's text, for the `kute` binary at `exe`.
+pub fn desktop_entry(exe: &Path) -> String {
+    format!(
+        "{MARKER}
+[Desktop Entry]
+Type=Application
+Name=Kute
+GenericName=Call recorder
+Comment=Record, transcribe and summarize calls
+Exec={exe} start
+Icon=kute-listening-symbolic
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;
+Keywords=record;transcribe;call;meeting;
+StartupNotify=false
+",
+        exe = exec_arg(&exe.to_string_lossy()),
+    )
+}
+
+/// One argument of a desktop entry's `Exec` line: `%` doubled (field codes), in double
+/// quotes with `"`, `` ` ``, `$` and `\` escaped when it has a reserved character, and then
+/// every `\` doubled again, as the key's value is a string with its own escapes.
+fn exec_arg(arg: &str) -> String {
+    let arg = arg.replace('%', "%%");
+    let quoted = if arg.contains(|c| " \t\n\"'\\><~|&;$*?#()`".contains(c)) {
+        let mut q = String::from('"');
+        for c in arg.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                q.push('\\');
+            }
+            q.push(c);
+        }
+        q.push('"');
+        q
+    } else {
+        arg
+    };
+    quoted.replace('\\', "\\\\")
+}
+
+/// Writes the launcher entry under `data` (the user's data folder) unless it is already
+/// this one, and kute's icons into the user's icon theme for it. Returns where it is and
+/// whether it changed. An entry written by hand stays.
+pub fn write_desktop_entry(data: &Path, exe: &Path) -> Result<(PathBuf, bool)> {
+    let path = desktop_entry_path(data);
+    let entry = desktop_entry(exe);
+    let existing = std::fs::read_to_string(&path).ok();
+    if let Err(e) = crate::tray::write_theme_icons(data) {
+        eprintln!("kute: can't add kute's icons to your icon theme: {e:#}");
+    }
+    match existing {
+        Some(old) if old == entry => return Ok((path, false)),
+        Some(old) if !old.starts_with(MARKER) => {
+            bail!("{} wasn't written by kute, so it stays", path.display())
+        }
+        _ => {}
+    }
+    let dir = path.parent().expect("the entry path has a folder");
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    std::fs::write(&path, entry).with_context(|| format!("writing {}", path.display()))?;
+    Ok((path, true))
+}
+
+/// Removes the launcher entry kute wrote under `data`; one written by hand stays. Returns
+/// whether it removed one.
+pub fn remove_desktop_entry(data: &Path) -> Result<bool> {
+    let path = desktop_entry_path(data);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if text.starts_with(MARKER) => {
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether the app launcher has kute's entry, which the Quit question points to.
+pub fn has_desktop_entry() -> bool {
+    dirs::data_dir().is_some_and(|data| desktop_entry_path(&data).exists())
+}
+
+/// How `kute start` starts the daemon.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start {
+    /// A daemon already answers on the control socket.
+    Running,
+    /// The daemon answering is quitting (Quit in the tray, finishing its work): wait until
+    /// it has exited, then start kute again.
+    AfterQuit,
+    /// Through the systemd unit or the launchd agent, so it runs as it does at login.
+    Service,
+    /// No service: `kute daemon`, detached from the terminal.
+    Spawn,
+}
+
+/// `status` is the daemon's answer on the control socket, `None` when nothing answers.
+pub fn plan_start(status: Option<&Status>, service: bool) -> Start {
+    match status {
+        Some(s) if s.quitting => Start::AfterQuit,
+        Some(_) => Start::Running,
+        None if service => Start::Service,
+        None => Start::Spawn,
+    }
+}
+
+/// How long `kute start` waits for a quitting daemon to finish its work and exit.
+const QUIT_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long `kute start` waits for a daemon it ran in the background to answer.
+const STARTUP_WAIT: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(250);
+
+/// Calls `check` every `interval` until it returns something or `timeout` has passed.
+fn wait_for<T>(
+    timeout: Duration,
+    interval: Duration,
+    mut check: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(found) = check() {
+            return Some(found);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(interval);
+    }
+}
+
+/// The daemon's status, or `None` when nothing answers on the control socket.
+fn daemon_status() -> Option<Status> {
+    let socket = ipc::socket_path().ok()?;
+    match ipc::request(&socket, &Request::Status).ok().flatten()? {
+        Response::Status { status } => Some(status),
+        _ => None,
+    }
+}
+
+/// Whether the daemon that was quitting has gone. A daemon that has left its event loop
+/// still holds the socket for a moment, refusing requests (an error, not "nothing there"),
+/// and systemd still counts the unit as active until the process has exited: starting it
+/// then would do nothing.
+fn quit_is_over(service: bool) -> Option<Option<Status>> {
+    let socket = ipc::socket_path().ok()?;
+    match ipc::request(&socket, &Request::Status) {
+        Ok(Some(Response::Status { status })) if !status.quitting => Some(Some(status)),
+        Ok(None) if !(service && cfg!(target_os = "linux") && is_active().unwrap_or(false)) => {
+            Some(None)
+        }
+        _ => None,
+    }
+}
+
+/// `kute start`: starts the daemon if it isn't running (the app launcher's entry runs
+/// this). `config` is the `--config` given, passed on to a daemon started here.
+pub fn start(config: Option<&Path>) -> Result<()> {
+    let service = if cfg!(target_os = "macos") {
+        crate::launchd::agent_path().is_ok_and(|p| p.exists())
+    } else {
+        has_unit()
+    };
+    let mut status = daemon_status();
+    if plan_start(status.as_ref(), service) == Start::AfterQuit {
+        println!("kute is quitting; starting it again once it has finished its work");
+        // Done once that daemon has gone, or a daemon that isn't quitting answers.
+        status = wait_for(QUIT_WAIT, POLL, || quit_is_over(service)).context(
+            "kute is still quitting after 10 minutes; run `kute start` again once it has",
+        )?;
+    }
+    match plan_start(status.as_ref(), service) {
+        Start::Running => println!("already running"),
+        Start::AfterQuit => unreachable!("waited above until it wasn't quitting"),
+        Start::Service if cfg!(target_os = "macos") => {
+            crate::launchd::start()?;
+            println!("started");
+        }
+        Start::Service => {
+            systemctl(&["start", UNIT])?;
+            println!("started; follow its log with `kute log -f`");
+        }
+        Start::Spawn => {
+            let mut child = spawn_daemon(config)?;
+            let started = await_startup(
+                STARTUP_WAIT,
+                POLL,
+                || child.try_wait().ok().flatten(),
+                || daemon_status().is_some(),
+            )?;
+            if started {
+                println!("started `kute daemon` in the background");
+            } else {
+                println!(
+                    "started `kute daemon` in the background, but it isn't answering yet; \
+                     `kute status` shows when it does"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether systemd knows a `kute.service` for this user, kute's or one written by hand.
+fn has_unit() -> bool {
+    Command::new("systemctl")
+        .args(["--user", "cat", UNIT])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Runs `kute daemon` in a session of its own, so closing the terminal (or the launcher
+/// that ran `kute start`) leaves it running.
+fn spawn_daemon(config: Option<&Path>) -> Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    let exe = std::env::current_exe().context("cannot find the running kute binary")?;
+    let mut command = Command::new(exe);
+    if let Some(config) = config {
+        command.arg("--config").arg(config);
+    }
+    command
+        .arg("daemon")
+        // A launcher that runs apps as systemd units sets this; the daemon would take it to
+        // mean it runs as kute's service.
+        .env_remove("INVOCATION_ID")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    command.spawn().context("starting `kute daemon`")
+}
+
+/// Waits for a daemon `kute start` ran in the background to answer on its socket. Its
+/// output goes nowhere, so a daemon that exits at once (a bad config, say) is an error
+/// here, or nobody would see it. `exited` is the child's exit status once it has one.
+/// Returns whether it answered in time.
+fn await_startup(
+    timeout: Duration,
+    interval: Duration,
+    mut exited: impl FnMut() -> Option<std::process::ExitStatus>,
+    mut answers: impl FnMut() -> bool,
+) -> Result<bool> {
+    let outcome = wait_for(timeout, interval, || {
+        if let Some(status) = exited() {
+            return Some(Err(status));
+        }
+        answers().then_some(Ok(()))
+    });
+    match outcome {
+        Some(Ok(())) => Ok(true),
+        Some(Err(status)) => bail!(
+            "`kute daemon` exited at once ({status}); run `kute daemon` in a terminal to see why"
+        ),
+        None => Ok(false),
+    }
+}
+
 /// `kute service install`.
 pub fn install(force: bool, print: bool) -> Result<()> {
     let argv0 = std::env::args_os().next();
@@ -251,6 +522,16 @@ pub fn install(force: bool, print: bool) -> Result<()> {
         println!("wrote {}", path.display());
     }
     println!("daemon: {}", spec.exe.display());
+    match dirs::data_dir().context("cannot find your data folder") {
+        Ok(data) => match write_desktop_entry(&data, &spec.exe) {
+            Ok((path, true)) => {
+                println!("wrote {} (Kute in your applications menu)", path.display())
+            }
+            Ok((_, false)) => {}
+            Err(e) => eprintln!("kute: no applications menu entry: {e:#}"),
+        },
+        Err(e) => eprintln!("kute: no applications menu entry: {e:#}"),
+    }
 
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", UNIT])?;
@@ -313,6 +594,11 @@ pub fn uninstall() -> Result<()> {
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
     systemctl(&["disable", "--now", UNIT])?;
+    if let Some(data) = dirs::data_dir()
+        && remove_desktop_entry(&data)?
+    {
+        println!("removed {}", desktop_entry_path(&data).display());
+    }
     if text.starts_with(MARKER) {
         std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
         systemctl(&["daemon-reload"])?;
@@ -417,6 +703,122 @@ mod tests {
             quitting: false,
             running_job: running_job.map(Into::into),
         }
+    }
+
+    #[test]
+    fn the_launcher_entry_starts_this_kute() {
+        let entry = desktop_entry(Path::new("/home/alex/.cargo/bin/kute"));
+        assert!(entry.starts_with(MARKER), "{entry}");
+        for line in [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=Kute",
+            "Exec=/home/alex/.cargo/bin/kute start",
+            "Icon=kute-listening-symbolic",
+            "Terminal=false",
+            "Categories=AudioVideo;Audio;Recorder;",
+        ] {
+            assert!(entry.lines().any(|l| l == line), "no {line:?} in {entry}");
+        }
+        // A space, a quote and a backslash: quoted, escaped, then escaped as a string.
+        let entry = desktop_entry(Path::new("/home/alex/My Apps/k\"u\\te"));
+        assert!(
+            entry
+                .lines()
+                .any(|l| l == r#"Exec="/home/alex/My Apps/k\\"u\\\\te" start"#),
+            "{entry}"
+        );
+        assert_eq!(exec_arg("/opt/100%/kute"), "/opt/100%%/kute");
+    }
+
+    #[test]
+    fn install_writes_the_launcher_entry_and_uninstall_removes_it() {
+        let data = tempfile::tempdir().unwrap();
+        let exe = Path::new("/home/alex/.cargo/bin/kute");
+        let (path, changed) = write_desktop_entry(data.path(), exe).unwrap();
+        assert!(changed);
+        assert_eq!(path, data.path().join("applications/kute.desktop"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), desktop_entry(exe));
+        assert!(
+            data.path()
+                .join("icons/hicolor/scalable/apps/kute-listening-symbolic.svg")
+                .exists()
+        );
+        assert!(!write_desktop_entry(data.path(), exe).unwrap().1);
+        assert!(
+            write_desktop_entry(data.path(), Path::new("/usr/bin/kute"))
+                .unwrap()
+                .1
+        );
+
+        assert!(remove_desktop_entry(data.path()).unwrap());
+        assert!(!path.exists());
+        assert!(!remove_desktop_entry(data.path()).unwrap());
+
+        // One written by hand is neither replaced nor removed.
+        std::fs::write(&path, "[Desktop Entry]\nName=Mine\n").unwrap();
+        assert!(write_desktop_entry(data.path(), exe).is_err());
+        assert!(!remove_desktop_entry(data.path()).unwrap());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn start_uses_the_service_when_there_is_one() {
+        let running = status(Phase::Idle, None);
+        assert_eq!(plan_start(Some(&running), true), Start::Running);
+        assert_eq!(plan_start(Some(&running), false), Start::Running);
+        assert_eq!(plan_start(None, true), Start::Service);
+        assert_eq!(plan_start(None, false), Start::Spawn);
+        let quitting = Status {
+            quitting: true,
+            ..running
+        };
+        assert_eq!(plan_start(Some(&quitting), true), Start::AfterQuit);
+    }
+
+    #[test]
+    fn waiting_polls_until_found_or_out_of_time() {
+        let tick = Duration::from_millis(1);
+        let mut calls = 0;
+        let found = wait_for(Duration::from_secs(5), tick, || {
+            calls += 1;
+            (calls == 3).then_some("gone")
+        });
+        assert_eq!((found, calls), (Some("gone"), 3));
+        assert_eq!(
+            wait_for(Duration::from_millis(20), tick, || None::<()>),
+            None
+        );
+    }
+
+    #[test]
+    fn a_background_daemon_that_exits_at_once_is_an_error() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        let tick = Duration::from_millis(1);
+        let wait = Duration::from_secs(5);
+        // It answers: started.
+        let mut polls = 0;
+        assert!(
+            await_startup(
+                wait,
+                tick,
+                || None,
+                || {
+                    polls += 1;
+                    polls == 2
+                }
+            )
+            .unwrap()
+        );
+        // It exits before answering: the error says how to see why.
+        let err = await_startup(wait, tick, || Some(ExitStatus::from_raw(1 << 8)), || false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("exited at once"), "{err}");
+        assert!(err.contains("run `kute daemon` in a terminal"), "{err}");
+        // Still running but not answering yet: not an error.
+        assert!(!await_startup(Duration::from_millis(20), tick, || None, || false).unwrap());
     }
 
     #[test]

@@ -92,7 +92,8 @@ kute daemon
 or as a systemd user service, so it starts when you log in:
 
 ```bash
-kute service install               # writes ~/.config/systemd/user/kute.service, enables and starts it
+kute service install               # writes ~/.config/systemd/user/kute.service, enables and starts it,
+                                   # and adds Kute to your applications menu
 kute log -f                        # what it's doing (journalctl --user -u kute -f)
 ```
 
@@ -104,8 +105,8 @@ Discard, and the mic in the tray icon (an ear and a mic) turns red. When a summa
 notification shows its first line; click it to open `summary.md`. The tray icon's menu records,
 stops (keeping or deleting the recording), turns call detection off and on, opens the
 recordings folder, and quits kute after asking (a recording in progress is kept, and kute
-finishes transcribing and the rest of its work before it exits; the systemd unit starts it
-again at your next login). While a call is recorded, the menu also sets the
+finishes transcribing and the rest of its work before it exits; to start it again, open Kute from your applications menu or run `kute start`, and the service starts
+it at your next login). While a call is recorded, the menu also sets the
 call's title, who else is on it, its languages and notes for the summary, each in a small dialog
 (kdialog, or zenity where there is no kdialog). From a terminal:
 
@@ -113,6 +114,7 @@ call's title, who else is on it, its languages and notes for the summary, each i
 kute status                 # idle, recording, ...; the current session; the queue
 kute status --json          # the same for scripts; "recording": true while kute captures audio
 kute log                    # the daemon's last 20 log lines; -n 100 for more, -f to follow
+kute start                  # start the daemon if it isn't running (as Kute in the menu does)
 kute record "Standup"       # record now, until `kute stop` or the call ends
 kute stop                   # end the current session now
 kute discard                # end it and delete it

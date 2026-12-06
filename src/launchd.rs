@@ -143,6 +143,21 @@ fn bootout() -> Result<()> {
     Ok(())
 }
 
+/// `kute start` with the agent installed: loads it if launchd hasn't, or starts it again.
+pub fn start() -> Result<()> {
+    if !is_loaded()? {
+        return bootstrap(&agent_path()?);
+    }
+    let out = launchctl(&["kickstart", &format!("{}/{LABEL}", domain())])?;
+    if !out.status.success() {
+        bail!(
+            "`launchctl kickstart` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 pub fn install(spec: &UnitSpec, force: bool, print: bool) -> Result<()> {
     let log = log_path()?;
     let plist = render(spec, &log);

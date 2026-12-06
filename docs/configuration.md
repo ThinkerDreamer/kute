@@ -217,7 +217,7 @@ low_priority = true
 
 | Key | Default | |
 |---|---|---|
-| `enabled` | `true` | Show the tray icon. Its menu records (*Record now*), stops (*Stop and keep*, *Stop and delete*), turns call detection off and on, opens the recordings folder, and quits kute (*Quit kute*, after an "Are you sure?"; a recording in progress is stopped and kept, and kute finishes the work in progress before it exits). While a call is recorded, it also sets the call's title, who else is on it, its languages and notes, each in a dialog, which needs `kdialog` or `zenity`. It needs a StatusNotifierItem host: KDE Plasma, most other panels, or the AppIndicator extension on GNOME. |
+| `enabled` | `true` | Show the tray icon. Its menu records (*Record now*), stops (*Stop and keep*, *Stop and delete*), turns call detection off and on, opens the recordings folder, and quits kute (*Quit kute*, after an "Are you sure?"; a recording in progress is stopped and kept, and kute finishes the work in progress before it exits; *Kute* in the applications menu or `kute start` starts it again). While a call is recorded, it also sets the call's title, who else is on it, its languages and notes, each in a dialog, which needs `kdialog` or `zenity`. It needs a StatusNotifierItem host: KDE Plasma, most other panels, or the AppIndicator extension on GNOME. |
 
 ## A complete example
 

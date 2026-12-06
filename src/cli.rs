@@ -41,6 +41,9 @@ struct Cli {
 enum Command {
     /// Run the daemon: detect, record and process calls (normally started by systemd)
     Daemon,
+    /// Start the daemon if it isn't running (the app launcher's entry runs this): through
+    /// the service when it is installed, else `kute daemon` in the background
+    Start,
     /// Show what the daemon is doing
     Status {
         /// Print it as JSON, for scripts: `"running": false` when no daemon is running,
@@ -331,6 +334,17 @@ pub fn run() -> Result<()> {
             ServiceCommand::Uninstall => service::uninstall(),
         };
     }
+    if let Command::Start = &cli.command {
+        let result = service::start(cli.config.as_deref());
+        // Run from the applications menu, there is no terminal to print the error to.
+        if let Err(e) = &result
+            && !std::io::stdout().is_terminal()
+            && let Some(dialogs) = crate::dialog::Dialogs::find()
+        {
+            dialogs.error("Kute", &format!("{e:#}"));
+        }
+        return result;
+    }
     if let Command::Log { lines, follow } = &cli.command {
         return service::log(*lines, *follow);
     }
@@ -538,6 +552,7 @@ pub fn run() -> Result<()> {
         )?,
         Command::Reindex => run_job(&store, &config, &Job::Reindex)?,
         Command::Service { .. }
+        | Command::Start
         | Command::Log { .. }
         | Command::Doctor { .. }
         | Command::Debug {
