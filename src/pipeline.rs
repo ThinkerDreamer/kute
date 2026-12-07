@@ -77,6 +77,9 @@ pub fn asr_provider(config: &Config, store: &Store) -> Result<Box<dyn AsrProvide
             let gpu = gpu::use_gpu(config.transcribe.gpu, device.as_ref());
             let threads = whisper::threads(config.transcribe.threads);
             LazyProvider::boxed(store, move || {
+                // Checked at each load: the provider frees the model after every run, and
+                // other programs' use of the GPU comes and goes.
+                let gpu = gpu && gpu_has_room(&model_path);
                 WhisperTranscriber::load(&model_path, &model_name, gpu, threads)
             })
         }
@@ -88,6 +91,22 @@ pub fn asr_provider(config: &Config, store: &Store) -> Result<Box<dyn AsrProvide
             let argv = config.transcribe.command.clone();
             LazyProvider::boxed(store, move || CommandTranscriber::start(&argv))
         }
+    }
+}
+
+/// Whether the GPU has the memory to load the model at `model_path` (see
+/// [`gpu::short_of_memory`]), logging why not. When either size can't be read, it is left to
+/// whisper.cpp.
+fn gpu_has_room(model_path: &Path) -> bool {
+    let (Some(free), Ok(meta)) = (gpu::free_memory(), std::fs::metadata(model_path)) else {
+        return true;
+    };
+    match gpu::short_of_memory(meta.len(), free) {
+        Some(note) => {
+            eprintln!("kute: {note}");
+            false
+        }
+        None => true,
     }
 }
 

@@ -65,6 +65,10 @@ speakers, the "Me" track contains both and the transcript will repeat lines.
   unset, kute uses the CPU when the only GPU is integrated (`kute doctor` says so). A GPU
   build also falls back to the CPU when it finds no usable GPU at run time, for example without Vulkan drivers (see
   [Installing](install.md#requirements)).
+- Check the GPU's free memory: when the model won't fit next to what other programs hold on the
+  GPU, with about 1 GB to spare, kute transcribes that run on the CPU and logs why
+  (`kute log`). Running out of GPU memory part way would crash the daemon, so it doesn't try.
+  Close the other programs, or pick a smaller model.
 - Measure it: `kute doctor --bench` times the model on the GPU and on the CPU with a 30 s clip
   and offers to set `transcribe.gpu` to the faster one (`--save` sets it without asking,
   `--sample FILE` times your own recording). An integrated GPU can be slower than a fast CPU.
