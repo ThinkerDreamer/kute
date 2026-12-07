@@ -62,6 +62,9 @@ commit_preprocessors = [
   # Commands named in a summary read better as code than with a capital K.
   { pattern = 'kute status --json says', replace = "`kute status --json` says" },
   { pattern = 'kute service install writes', replace = "`kute service install` writes" },
+  # Config keys at the start of a summary would otherwise get a capital letter.
+  { pattern = 'storage\.keep_wav keeps', replace = "`storage.keep_wav` keeps" },
+  { pattern = 'summary\.notes for every', replace = "`summary.notes` for every" },
   # The first macOS step, worded for the release that ships all of macOS support.
   { pattern = 'build and run on macOS without call recording', replace = "experimental macOS support (Apple Silicon, macOS 14.2 or later): see docs/macos.md" },
 ]

@@ -5,6 +5,17 @@ All notable changes to kute are listed here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a new feature or a
 breaking change bumps the minor version and a fix bumps the patch version.
 
+## [0.8.0] - 2026-12-07
+
+### Added
+
+- **storage:** `storage.keep_wav` keeps the WAVs after compression
+- **summary:** `summary.notes` for every summary
+- **doctor:** Offer a Whisper model that is already downloaded
+- Add `kute log` to show the daemon's log
+- **tray:** Add Quit kute, after an "Are you sure?"
+- Start kute from the applications menu, and `kute start`
+
 ## [0.7.1] - 2026-11-29
 
 ### Added
@@ -191,6 +202,7 @@ breaking change bumps the minor version and a fix bumps the patch version.
 
 - Install, configuration, privacy, troubleshooting and contributing guides ([#1](https://github.com/ThinkerDreamer/kute/pull/1))
 
+[0.8.0]: https://github.com/ThinkerDreamer/kute/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/ThinkerDreamer/kute/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/ThinkerDreamer/kute/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ThinkerDreamer/kute/compare/v0.5.0...v0.6.0
