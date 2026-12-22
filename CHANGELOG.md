@@ -5,6 +5,12 @@ All notable changes to kute are listed here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a new feature or a
 breaking change bumps the minor version and a fix bumps the patch version.
 
+## [0.8.1] - 2026-12-22
+
+### Fixed
+
+- **transcribe:** Use the CPU when the model won't fit in free VRAM
+
 ## [0.8.0] - 2026-12-07
 
 ### Added
@@ -202,6 +208,7 @@ breaking change bumps the minor version and a fix bumps the patch version.
 
 - Install, configuration, privacy, troubleshooting and contributing guides ([#1](https://github.com/ThinkerDreamer/kute/pull/1))
 
+[0.8.1]: https://github.com/ThinkerDreamer/kute/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ThinkerDreamer/kute/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/ThinkerDreamer/kute/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/ThinkerDreamer/kute/compare/v0.6.0...v0.7.0
