@@ -21,8 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  # The repository variable LINUX_RUNNER, when set, sends this job and `vulkan` to a
-  # self-hosted runner with that label; without it they run on GitHub's Ubuntu runners. A
+  # The repository variable LINUX_RUNNER, when set, sends this job to a self-hosted runner
+  # with that label; without it, it runs on GitHub's Ubuntu runners. A
   # self-hosted runner has the build packages installed and keeps its build folder between
   # jobs (CARGO_TARGET_DIR in its .env), so the package and cache steps only run on GitHub's.
   test:
@@ -78,9 +78,12 @@ jobs:
           command: check
           arguments: --all-features
 
+  # whisper.cpp's bundled Vulkan shaders don't compile with SPIRV-Tools 1.4.370 or newer
+  # (RoundingModeRTE declared twice), so this builds on Ubuntu 24.04, the system the release
+  # tarball uses, until whisper-rs-sys ships a fix.
   vulkan:
     name: build with Vulkan (default features)
-    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
