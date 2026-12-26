@@ -5,6 +5,12 @@ All notable changes to kute are listed here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a new feature or a
 breaking change bumps the minor version and a fix bumps the patch version.
 
+## [0.8.2] - 2026-12-26
+
+### Fixed
+
+- **deps:** Move serde off the yanked 1.0.229
+
 ## [0.8.1] - 2026-12-22
 
 ### Fixed
@@ -208,6 +214,7 @@ breaking change bumps the minor version and a fix bumps the patch version.
 
 - Install, configuration, privacy, troubleshooting and contributing guides ([#1](https://github.com/ThinkerDreamer/kute/pull/1))
 
+[0.8.2]: https://github.com/ThinkerDreamer/kute/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/ThinkerDreamer/kute/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ThinkerDreamer/kute/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/ThinkerDreamer/kute/compare/v0.7.0...v0.7.1
