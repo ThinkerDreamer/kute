@@ -9,14 +9,7 @@ all-features = true
 [advisories]
 # Every RustSec advisory (vulnerable, unmaintained, unsound, yanked) fails the check unless
 # it is listed here with a reason.
-ignore = [
-    # zbus 6 folded these crates into itself, so zbus 5 still depends on them. ksni 0.3 and
-    # notify-rust 4 (the tray icon and notifications) are both on zbus 5; drop these once they
-    # move to zbus 6.
-    { id = "RUSTSEC-2026-0370", reason = "zvariant: pulled in by zbus 5 via ksni and notify-rust" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names: pulled in by zbus 5 via ksni and notify-rust" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: pulled in by zbus 5 via ksni and notify-rust" },
-]
+ignore = []
 
 [licenses]
 # Permissive licenses that let Kute ship as MIT OR Apache-2.0, plus MPL-2.0, whose copyleft
