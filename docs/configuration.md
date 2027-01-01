@@ -48,7 +48,10 @@ How the daemon decides that a call started and ended. See [How it works](../READ
 | `end_manual` | `true` | A manual recording (`kute record`, or *Record now* in the tray) that a call joins, or that starts during a call, ends with that call like an automatic one. A call counts once its app has had the microphone open for `min_duration`, so a mic check doesn't end it. `false` records until `kute stop`. |
 
 An entry in `ignore_apps` or `allow_apps` matches an app's name (as shown by `kute status` and in
-the transcript header) or its binary, ignoring case: `["Firefox"]` or `["firefox"]`.
+the transcript header) or its binary, ignoring case: `["Firefox"]` or `["firefox"]`. It also
+matches a stream's PipeWire `node.name`, for streams that carry no app name or binary, such as
+the capture side of an echo-cancel or noise filter. `kute debug trace` and `kute debug replay`
+show the name to use.
 
 ## `[capture]`
 

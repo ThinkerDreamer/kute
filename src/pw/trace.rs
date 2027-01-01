@@ -292,6 +292,7 @@ pub fn describe_changes(before: &Snapshot, after: &Snapshot) -> Vec<String> {
             .name
             .as_deref()
             .or(s.app.binary.as_deref())
+            .or(s.node_name.as_deref())
             .unwrap_or("?");
         let monitor = if s.monitor { ", peak meter" } else { "" };
         format!("{kind} stream #{} {app}{monitor}", s.serial)

@@ -14,8 +14,8 @@ pub const MIC_GAP_MS: u64 = 2_000;
 
 /// Apps that record the microphone for their own sake, not for a call: screen and sound
 /// recorders. With `detect.ignore_recorders` on, their mic streams neither start a session
-/// nor keep one alive, so a call recorded in OBS still ends when the call does. Matched like
-/// `ignore_apps`, against the app's name or binary.
+/// nor keep one alive, so a call recorded in OBS still ends when the call does. Matched
+/// against the app's name or binary, ignoring case.
 pub const RECORDERS: &[&str] = &[
     "obs",
     "audacity",
@@ -112,8 +112,11 @@ fn lowercase(rules: &[String]) -> Vec<String> {
 }
 
 /// An app matches a rule when its name or its binary does, case-insensitively.
-fn app_matches(app: &App, rules: &[String]) -> bool {
-    [&app.name, &app.binary]
+/// Whether a stream's app name, binary or `node.name` is one of `rules` (lowercase). The
+/// node name catches streams that carry no app properties, such as the capture side of an
+/// echo-cancel or noise filter run as its own PipeWire client.
+fn stream_matches(s: &Stream, rules: &[String]) -> bool {
+    [&s.app.name, &s.app.binary, &s.node_name]
         .into_iter()
         .flatten()
         .any(|v| rules.contains(&v.to_lowercase()))
@@ -353,9 +356,9 @@ impl Detector {
             || s.node_name
                 .as_deref()
                 .is_some_and(|n| n.starts_with("kute-"))
-            || app_matches(&s.app, &self.ignore_apps)
+            || stream_matches(s, &self.ignore_apps)
             || match self.allow_apps.as_deref() {
-                Some(allow) => !app_matches(&s.app, allow),
+                Some(allow) => !stream_matches(s, allow),
                 None => self.ignore_recorders && is_recorder(&s.app),
             }
     }
@@ -823,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn ignore_and_allow_apps_match_name_or_binary() {
+    fn ignore_and_allow_apps_match_name_binary_or_node() {
         let ignore = DetectConfig {
             ignore_apps: vec!["ELECTRON".into()],
             ..cfg()
@@ -835,6 +838,21 @@ mod tests {
             [Action::Start { .. }]
         ));
         assert_eq!(d.trigger(), Some(&firefox()));
+
+        // A stream with no app name or binary, such as an echo-cancel filter's capture
+        // side, is matched by its node.name.
+        let filter = Stream {
+            node_name: Some("koi_aec_capture".into()),
+            ..mic(92, App::default())
+        };
+        let by_node = DetectConfig {
+            ignore_apps: vec!["KOI_AEC_CAPTURE".into()],
+            ..cfg()
+        };
+        let mut d = Detector::new(&by_node, 1);
+        assert!(d.streams(std::slice::from_ref(&filter), 0).is_empty());
+        assert_eq!(d.tick(60_000), vec![]);
+        assert_eq!(d.phase(), Phase::Idle);
 
         let allow = DetectConfig {
             allow_apps: Some(vec!["jitsi meet".into()]),
