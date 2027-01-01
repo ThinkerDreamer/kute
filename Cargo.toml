@@ -1,6 +1,6 @@
 [package]
 name = "kute"
-version = "0.8.2"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Records, transcribes and summarizes your calls, locally"

@@ -5,6 +5,22 @@ All notable changes to kute are listed here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a new feature or a
 breaking change bumps the minor version and a fix bumps the patch version.
 
+## [0.9.0] - 2027-01-01
+
+### Added
+
+- **detect:** Match ignore_apps and allow_apps against node.name
+
+### Fixed
+
+- **deps:** Update zbus to 5.19.1 for RUSTSEC-2026-0724
+- **deps:** Update zbus to 5.19.3 and zvariant to 5.15.3
+- **deps:** Update cookie, url, rustix and tokio for new advisories
+
+### Packaging
+
+- Require Rust 1.95
+
 ## [0.8.2] - 2026-12-26
 
 ### Fixed
@@ -214,6 +230,7 @@ breaking change bumps the minor version and a fix bumps the patch version.
 
 - Install, configuration, privacy, troubleshooting and contributing guides ([#1](https://github.com/ThinkerDreamer/kute/pull/1))
 
+[0.9.0]: https://github.com/ThinkerDreamer/kute/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/ThinkerDreamer/kute/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/ThinkerDreamer/kute/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ThinkerDreamer/kute/compare/v0.7.1...v0.8.0
