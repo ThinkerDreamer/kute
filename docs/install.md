@@ -15,7 +15,7 @@ On a Mac, see [macos.md](macos.md): support there is experimental.
 - Optional: `xdg-open` (usually in `xdg-utils`) to open summaries and folders from
   notifications, and `kdialog` or `zenity` for the tray's dialogs (title, names, languages,
   notes).
-- To build: Rust 1.89 or newer, a C/C++ toolchain, `cmake` and `clang` (whisper.cpp is compiled
+- To build: Rust 1.95 or newer, a C/C++ toolchain, `cmake` and `clang` (whisper.cpp is compiled
   from source and bound with bindgen).
 - For GPU transcription, one of:
   - **Vulkan** (the default build): Vulkan drivers for your GPU plus the build-time headers and

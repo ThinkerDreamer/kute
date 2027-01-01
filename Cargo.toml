@@ -2,7 +2,7 @@
 name = "kute"
 version = "0.8.2"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 description = "Records, transcribes and summarizes your calls, locally"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ThinkerDreamer/kute"
